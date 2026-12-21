@@ -1,0 +1,145 @@
+name: StreamPick
+options:
+  deploymentTarget:
+    iOS: "17.0"
+    macOS: "14.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.0.1"
+    CURRENT_PROJECT_VERSION: 3
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_HARDENED_RUNTIME: YES
+    GENERATE_INFOPLIST_FILE: YES
+    APP_GROUP_ID: group.io.streampick.shared
+targets:
+  StreamPickMobile:
+    type: application
+    platform: iOS
+    sources: [Shared, Mobile, UI]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.streampick.mobile
+        TARGETED_DEVICE_FAMILY: "1,2"
+    info:
+      path: Generated/Mobile.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # UpdateURL: "https://apps.apple.com/app/id..."  # 或 TestFlight 邀请链接
+        CFBundleDisplayName: 拾流
+        SharedGroup: $(APP_GROUP_ID)
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+    entitlements:
+      path: Generated/Mobile.entitlements
+      properties:
+        com.apple.security.application-groups: ["$(APP_GROUP_ID)"]
+    dependencies:
+      - target: StreamPickShare
+        embed: true
+
+  StreamPickShare:
+    type: app-extension
+    platform: iOS
+    sources: [Share, Shared]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.streampick.mobile.share
+        APPLICATION_EXTENSION_API_ONLY: YES
+    info:
+      path: Generated/Share.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDisplayName: 发送到拾流
+        SharedGroup: $(APP_GROUP_ID)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsText: true
+    entitlements:
+      path: Generated/Share.entitlements
+      properties:
+        com.apple.security.application-groups: ["$(APP_GROUP_ID)"]
+
+  StreamPickMac:
+    type: application
+    platform: macOS
+    sources: [Shared, Desktop, UI]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.streampick.mac
+        ENABLE_APP_SANDBOX: NO
+    info:
+      path: Generated/Mac.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDisplayName: 拾流
+        SharedGroup: $(APP_GROUP_ID)
+        LSApplicationCategoryType: public.app-category.utilities
+    entitlements:
+      path: Generated/Mac.entitlements
+      properties:
+        com.apple.security.application-groups: ["$(APP_GROUP_ID)"]
+    dependencies:
+      - target: StreamPickHost
+        embed: false
+        link: false
+      - target: StreamPickSafari
+        embed: true
+    postBuildScripts:
+      - name: Bundle Native Messaging host
+        script: |
+          /usr/bin/ditto "${BUILT_PRODUCTS_DIR}/StreamPickHost" "${TARGET_BUILD_DIR}/${EXECUTABLE_FOLDER_PATH}/StreamPickHost"
+        inputFiles: ["$(BUILT_PRODUCTS_DIR)/StreamPickHost"]
+        outputFiles: ["$(TARGET_BUILD_DIR)/$(EXECUTABLE_FOLDER_PATH)/StreamPickHost"]
+
+  StreamPickHost:
+    type: tool
+    platform: macOS
+    sources: [Host, Shared]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.streampick.host
+        SKIP_INSTALL: YES
+        GENERATE_INFOPLIST_FILE: NO
+
+  StreamPickSafari:
+    type: app-extension
+    platform: macOS
+    sources:
+      - Shared
+      - Safari/RequestHandler.swift
+      - path: Safari/Resources
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.streampick.mac.safari
+        APPLICATION_EXTENSION_API_ONLY: YES
+        ENABLE_APP_SANDBOX: YES
+    info:
+      path: Generated/Safari.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDisplayName: 拾流
+        SharedGroup: $(APP_GROUP_ID)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.Safari.web-extension
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).RequestHandler
+    entitlements:
+      path: Generated/Safari.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.application-groups: ["$(APP_GROUP_ID)"]

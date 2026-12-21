@@ -1,0 +1,327 @@
+import AVFoundation
+import UIKit
+
+struct MobileTransfer: Identifiable, Codable {
+    enum Stage: String, Codable {
+        case active = "传输中", paused = "已暂停", checking = "正在校验", failed = "需要处理", complete = "已完成"
+    }
+    let choice: MediaChoice
+    var stage = Stage.active
+    var progress: Double?
+    var message = ""
+    var relativePath: String?
+    var id: UUID { choice.id }
+
+    // iOS may change the sandbox's absolute path across launches.
+    var file: URL? {
+        guard let relativePath else { return nil }
+        let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+        let candidate = home.appendingPathComponent(relativePath).standardizedFileURL
+        return candidate.path.hasPrefix(home.path + "/") ? candidate : nil
+    }
+}
+
+private struct MobileArchive: Codable {
+    var incoming: [PickRequest]
+    var transfers: [MobileTransfer]
+}
+
+@MainActor
+final class TransferCenter: NSObject, ObservableObject, URLSessionDownloadDelegate, AVAssetDownloadDelegate {
+    static let shared = TransferCenter()
+    @Published private(set) var incoming: [PickRequest] = []
+    @Published private(set) var transfers: [MobileTransfer] = []
+    @Published var notice: String?
+    @Published private(set) var restoring = true
+
+    private var usable = true
+    private var tasks: [UUID: URLSessionTask] = [:]
+    private var completions: [String: () -> Void] = [:]
+    private var finishedSessions = Set<String>()
+    private var checking = Set<UUID>()
+    private let fm = FileManager.default
+    private var database: URL { get throws { try Inbox.support().appendingPathComponent("Transfers.json") } }
+
+    private func configuration(_ kind: String) -> URLSessionConfiguration {
+        let config = URLSessionConfiguration.background(withIdentifier: (Bundle.main.bundleIdentifier ?? "io.streampick.mobile") + "." + kind)
+        config.sessionSendsLaunchEvents = true
+        config.isDiscretionary = false
+        config.httpShouldSetCookies = false
+        return config
+    }
+
+    private lazy var files = URLSession(configuration: configuration("files"), delegate: self, delegateQueue: .main)
+    private lazy var assets = AVAssetDownloadURLSession(configuration: configuration("hls"),
+                                                       assetDownloadDelegate: self, delegateQueue: .main)
+
+    private override init() {
+        super.init()
+        do {
+            if fm.fileExists(atPath: try database.path) {
+                let archive = try JSONDecoder().decode(MobileArchive.self, from: Data(contentsOf: database))
+                incoming = archive.incoming
+                transfers = archive.transfers
+            }
+        } catch {
+            usable = false
+            notice = "任务记录无法读取，已保留原文件。"
+        }
+        Task { await restore() }
+    }
+
+    private func restore() async {
+        defer { restoring = false }
+        let downloads = await files.allTasks
+        let streams = await assets.allTasks
+        guard usable else { return }
+        for task in downloads + streams {
+            guard let value = task.taskDescription, let id = UUID(uuidString: value),
+                  let index = transfers.firstIndex(where: { $0.id == id }),
+                  task.state == .running || task.state == .suspended
+            else { continue }
+            tasks[id] = task
+            transfers[index].stage = task.state == .running ? .active : .paused
+        }
+        for i in transfers.indices {
+            let item = transfers[i]
+            guard tasks[item.id] == nil else { continue }
+            if let file = item.file, fm.fileExists(atPath: file.path) {
+                if item.stage != .complete { validate(item.id) }
+            } else if item.stage != .failed {
+                transfers[i].stage = .failed
+                transfers[i].message = "系统任务或本地文件已失效，请重试。"
+                transfers[i].relativePath = nil
+            }
+        }
+        persist()
+        receiveShares()
+    }
+
+    func receiveShares() {
+        guard usable else { return }
+        do {
+            try Inbox.consume(Inbox.sharedDirectory()) { request in
+                if !incoming.contains(where: { $0.id == request.id || $0.source == request.source }) {
+                    incoming.insert(request, at: 0)
+                }
+                try write()
+            }
+        } catch { notice = "无法读取分享内容，请检查 App Group 和可用空间。" }
+    }
+
+    func dismissShare(_ id: UUID) {
+        incoming.removeAll { $0.id == id }
+        persist()
+    }
+
+    private func write() throws {
+        guard usable else { throw Problem("任务记录不可用。") }
+        let data = try JSONEncoder().encode(MobileArchive(incoming: incoming, transfers: transfers))
+        let path = try database
+        try Inbox.save(data, to: path)
+        var folder = path.deletingLastPathComponent()
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? folder.setResourceValues(values)
+    }
+
+    private func persist() {
+        do { try write() } catch { notice = "无法保存任务记录，请检查设备剩余空间。" }
+    }
+
+    private func resumeFile(_ id: UUID) throws -> URL {
+        try Inbox.support().appendingPathComponent("Resume/\(id.uuidString).data")
+    }
+
+    func start(_ choice: MediaChoice, replacing: UUID? = nil) throws {
+        guard usable, !restoring else { throw Problem("任务尚未恢复，请稍后再试。") }
+        guard !transfers.contains(where: { $0.id != replacing && $0.choice.url == choice.url }) else {
+            throw Problem("该视频已在资料库或下载队列中。")
+        }
+        let task: URLSessionTask
+        switch choice.kind {
+        case .offline:
+            let asset = AVURLAsset(url: choice.url)
+            guard let transfer = assets.makeAssetDownloadTask(asset: asset, assetTitle: choice.title,
+                                                              assetArtworkData: nil, options: nil)
+            else { throw Problem("系统无法为此视频创建离线任务。") }
+            task = transfer
+        case .file:
+            if let id = replacing, let resume = try? resumeFile(id), let data = try? Data(contentsOf: resume) {
+                task = files.downloadTask(withResumeData: data)
+                try? fm.removeItem(at: resume)
+            } else {
+                task = files.downloadTask(with: choice.url)
+            }
+        case .candidate: throw Problem("请先检查视频来源。")
+        }
+        task.taskDescription = choice.id.uuidString
+        let previous = transfers
+        if let id = replacing { transfers.removeAll { $0.id == id } }
+        transfers.insert(MobileTransfer(choice: choice), at: 0)
+        do { try write() } catch {
+            transfers = previous
+            task.cancel()
+            throw Problem("无法写入任务，请检查可用空间。")
+        }
+        tasks[choice.id] = task
+        task.resume()
+    }
+
+    func pause(_ id: UUID) {
+        guard let task = tasks[id], let i = transfers.firstIndex(where: { $0.id == id }) else { return }
+        if task.state == .running {
+            task.suspend()
+            transfers[i].stage = .paused
+        } else if task.state == .suspended {
+            task.resume()
+            transfers[i].stage = .active
+        }
+        persist()
+    }
+
+    func remove(_ id: UUID) {
+        guard let i = transfers.firstIndex(where: { $0.id == id }) else { return }
+        tasks.removeValue(forKey: id)?.cancel()
+        if let file = transfers[i].file, fm.fileExists(atPath: file.path) {
+            do { try fm.removeItem(at: file) } catch {
+                notice = "系统无法删除本地视频，请稍后重试。"
+                return
+            }
+        }
+        if let resume = try? resumeFile(id) { try? fm.removeItem(at: resume) }
+        transfers.remove(at: i)
+        persist()
+    }
+
+    private func index(_ task: URLSessionTask) -> Int? {
+        guard let description = task.taskDescription, let id = UUID(uuidString: description) else { return nil }
+        if let active = tasks[id], active !== task { return nil }
+        return transfers.firstIndex { $0.id == id }
+    }
+
+    private func record(_ location: URL, for index: Int) throws {
+        let prefix = URL(fileURLWithPath: NSHomeDirectory()).standardizedFileURL.path + "/"
+        let path = location.standardizedFileURL.path
+        guard path.hasPrefix(prefix) else { throw Problem("系统离线资源位置不可用。") }
+        transfers[index].relativePath = String(path.dropFirst(prefix.count))
+        transfers[index].stage = .checking
+        persist()
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                    didFinishDownloadingTo location: URL) {
+        guard let i = index(downloadTask) else { return }
+        do {
+            guard let response = downloadTask.response as? HTTPURLResponse,
+                  [200, 206].contains(response.statusCode),
+                  let url = response.url, (try? PickRequest.checkedURL(url.absoluteString)) != nil
+            else { throw Problem("来源链接失效，请重新获取授权地址。") }
+            let item = transfers[i]
+            let directory = try Inbox.support().appendingPathComponent("Media")
+            try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+            let target = directory.appendingPathComponent(item.id.uuidString).appendingPathExtension(item.choice.suffix)
+            try fm.moveItem(at: location, to: target)
+            try record(target, for: i)
+        } catch {
+            transfers[i].stage = .failed
+            transfers[i].message = (error as? Problem)?.text ?? "写入失败，请检查剩余空间。"
+            persist()
+        }
+    }
+
+    func urlSession(_ session: URLSession, assetDownloadTask: AVAssetDownloadTask,
+                    didFinishDownloadingTo location: URL) {
+        guard let i = index(assetDownloadTask) else { return }
+        do { try record(location, for: i) } catch {
+            transfers[i].stage = .failed
+            transfers[i].message = "无法记住离线资源的位置，请重试。"
+            persist()
+        }
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                    didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
+                    totalBytesExpectedToWrite: Int64) {
+        guard let i = index(downloadTask), totalBytesExpectedToWrite > 0 else { return }
+        transfers[i].progress = min(1, Double(totalBytesWritten) / Double(totalBytesExpectedToWrite))
+    }
+
+    func urlSession(_ session: URLSession, assetDownloadTask: AVAssetDownloadTask, didLoad timeRange: CMTimeRange,
+                    totalTimeRangesLoaded loadedTimeRanges: [NSValue], timeRangeExpectedToLoad: CMTimeRange) {
+        let expected = timeRangeExpectedToLoad.duration.seconds
+        let duration = loadedTimeRanges.reduce(0) { $0 + $1.timeRangeValue.duration.seconds }
+        guard let i = index(assetDownloadTask), expected.isFinite, expected > 0, duration.isFinite else { return }
+        transfers[i].progress = min(1, max(0, duration / expected))
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard let i = index(task) else { return }
+        let id = transfers[i].id
+        tasks.removeValue(forKey: id)
+        if let error {
+            if let data = (error as NSError).userInfo[NSURLSessionDownloadTaskResumeData] as? Data,
+               let file = try? resumeFile(id) { try? Inbox.save(data, to: file) }
+            transfers[i].stage = .failed
+            transfers[i].message = (error as NSError).code == NSURLErrorCannotWriteToFile
+                ? "无法写入，请检查设备剩余空间。" : "传输中断，请检查网络或重新获取授权链接。"
+        } else if transfers[i].stage == .checking {
+            validate(id)
+        } else if transfers[i].stage != .failed {
+            transfers[i].stage = .failed
+            transfers[i].message = "未取得可用的视频文件。"
+        }
+        persist()
+    }
+
+    private func validate(_ id: UUID) {
+        guard let item = transfers.first(where: { $0.id == id }), let file = item.file,
+              checking.insert(id).inserted else { return }
+        Task {
+            defer {
+                checking.remove(id)
+                persist()
+                finishEvents()
+            }
+            do {
+                if item.choice.kind == .offline, AVURLAsset(url: file).assetCache?.isPlayableOffline != true {
+                    throw Problem("离线视频不完整，无法断网播放。")
+                }
+                let info = try await MediaProbe.checkAsset(file)
+                guard item.choice.height == nil || item.choice.height == info.height else {
+                    throw Problem("实际分辨率与来源不符，请重新选择。")
+                }
+                guard let i = transfers.firstIndex(where: { $0.id == id }) else { return }
+                transfers[i].stage = .complete
+                transfers[i].message = "\(info.height)p · \(Int(info.duration)) 秒"
+                transfers[i].progress = 1
+            } catch {
+                guard let i = transfers.firstIndex(where: { $0.id == id }) else { return }
+                try? fm.removeItem(at: file)
+                transfers[i].relativePath = nil
+                transfers[i].stage = .failed
+                transfers[i].message = (error as? Problem)?.text ?? "本地视频校验失败，请重新获取链接。"
+            }
+        }
+    }
+
+    func attachCompletion(_ identifier: String, handler: @escaping () -> Void) {
+        completions[identifier] = handler
+        _ = files
+        _ = assets
+        finishEvents()
+    }
+
+    func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
+        if let identifier = session.configuration.identifier { finishedSessions.insert(identifier) }
+        finishEvents()
+    }
+
+    private func finishEvents() {
+        guard checking.isEmpty else { return }
+        for key in finishedSessions where completions[key] != nil {
+            finishedSessions.remove(key)
+            completions.removeValue(forKey: key)?()
+        }
+    }
+}

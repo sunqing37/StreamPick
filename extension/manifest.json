@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "拾流 StreamPick",
+  "description": "从当前网页发现视频，把页面或媒体链接发送给拾流桌面应用。",
+  "version": "0.0.1",
+  "minimum_chrome_version": "106",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0BABhGYUi5TIM9f5sDIKELcb8RsiaWD/tEk0uJ7aj72Neliy+TxiVXKWtcaaxsOQO9+RbVLS32HXByQK7x0kwXVzYc1yP24w4Vsm3wB+oReksqTpT1t/GtFpFDkQznF4dGKK+I2htMEDmEWpDJheLaSd4Sjb4zJDYeHvCMnc8tn1Mc/GP7FHmcatrrBRwwXlA7MThjxmfHIA1JzRl/xn0sKTXMptnrAMMsKoQRSjGKIw5qSWs5EULYji2IbRU4v24APKShftOYlCPJsVc/CTmUGavlXFrkiRRXURofCXHKsB4vK0CBGJmJD1w7nqQDVQIQw/W3zvJK5cssr2Ks6L3QIDAQAB",
+  "permissions": ["activeTab", "scripting", "storage", "nativeMessaging", "webRequest"],
+  "optional_host_permissions": ["http://*/*", "https://*/*"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "action": {
+    "default_title": "拾流 StreamPick",
+    "default_popup": "popup.html",
+    "default_icon": { "16": "icons/16.png", "32": "icons/32.png" }
+  },
+  "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" }
+}

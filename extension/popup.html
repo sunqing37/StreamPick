@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>拾流 StreamPick</title>
+  <link rel="stylesheet" href="popup.css">
+  <script type="module" src="popup.js"></script>
+</head>
+<body>
+  <header class="brand">
+    <img src="icons/48.png" width="34" height="34" alt="">
+    <div><h1>拾流</h1><p lang="en">StreamPick</p></div>
+    <button id="settings-toggle" class="text-button settings-toggle" type="button"
+      aria-expanded="false" aria-controls="settings">设置</button>
+  </header>
+
+  <main>
+    <section id="settings" class="settings" aria-label="设置" hidden>
+      <div class="settings-row">
+        <p>扩展版本 <span id="extension-version"></span></p>
+        <button id="check-update" class="text-button" type="button">检查更新</button>
+      </div>
+      <div id="update-result" class="update-result" hidden>
+        <p id="update-status" role="status"></p>
+        <a id="update-link" class="text-button" target="_blank" rel="noreferrer" hidden></a>
+        <p id="update-guide" hidden>独立安装版请解压并覆盖原扩展目录。随桌面版安装的扩展请先更新桌面应用。然后在浏览器的扩展管理页重新加载拾流。</p>
+      </div>
+      <div class="settings-row">
+        <span>意见反馈</span>
+        <a class="text-button" href="https://github.com/sunqing37/StreamPick/issues/new" target="_blank"
+          rel="noopener noreferrer">在 GitHub 提交</a>
+      </div>
+    </section>
+
+    <section class="page" aria-label="当前页面">
+      <p id="page-site" class="page-site">当前页面</p>
+      <h2 id="page-title" class="page-title">正在读取…</h2>
+      <button id="copy-page" class="text-button" type="button" disabled>复制页面链接</button>
+    </section>
+
+    <section class="media" aria-labelledby="media-heading">
+      <div class="section-title">
+        <div class="section-label">
+          <h2 id="media-heading">发现的视频</h2>
+          <output id="media-count" aria-label="候选数量">0</output>
+        </div>
+        <button id="rescan" class="text-button" type="button" disabled>重新扫描</button>
+      </div>
+      <div id="candidates" class="candidates" role="radiogroup" aria-labelledby="media-heading" hidden></div>
+      <p id="empty" class="empty" aria-live="polite">正在检查当前页面…</p>
+      <button id="copy-media" class="text-button copy-media" type="button" hidden>复制所选视频链接</button>
+    </section>
+
+    <section id="monitoring" class="monitoring" aria-labelledby="monitor-label" hidden>
+      <div class="monitor-row">
+        <div>
+          <h2 id="monitor-label">检测本站播放请求</h2>
+          <p id="monitor-description">开启后，重新播放以发现更多视频。</p>
+        </div>
+        <button id="monitor-toggle" class="switch" type="button" role="switch" aria-checked="false"
+          aria-labelledby="monitor-label" aria-describedby="monitor-description" disabled></button>
+      </div>
+      <details id="resource-settings" hidden>
+        <summary>授权跨域媒体</summary>
+        <form id="resource-form">
+          <label for="resource-url">媒体域名</label>
+          <div class="resource-row">
+            <input id="resource-url" type="url" placeholder="https://cdn.example.com" autocomplete="off" required>
+            <button id="resource-allow" class="text-button" type="submit">授权</button>
+          </div>
+          <p id="resource-status"></p>
+        </form>
+      </details>
+    </section>
+  </main>
+
+  <footer>
+    <p id="feedback" class="feedback" role="status" hidden></p>
+    <div class="actions">
+      <button id="send-page" class="button" type="button" data-primary="true" disabled>发送当前页</button>
+      <button id="send-media" class="button" type="button" data-primary="true" hidden>发送所选视频</button>
+    </div>
+  </footer>
+</body>
+</html>

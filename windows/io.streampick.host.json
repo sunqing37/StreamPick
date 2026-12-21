@@ -1,0 +1,7 @@
+{
+  "name": "io.streampick.host",
+  "description": "StreamPick",
+  "type": "stdio",
+  "path": "StreamPick.exe",
+  "allowed_origins": ["chrome-extension://kopdcdobpahlbolbclhjkcinmmfdolok/"]
+}

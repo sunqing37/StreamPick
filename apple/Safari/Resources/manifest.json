@@ -1,0 +1,9 @@
+{
+  "manifest_version": 3,
+  "name": "拾流",
+  "version": "0.0.1",
+  "description": "点击查看当前页中的视频，将选中的链接发给拾流。",
+  "permissions": ["activeTab", "scripting", "nativeMessaging"],
+  "action": { "default_popup": "popup.html", "default_title": "发送到拾流" },
+  "background": { "scripts": ["background.js"], "persistent": false }
+}
