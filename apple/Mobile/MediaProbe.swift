@@ -12,15 +12,18 @@ struct MediaChoice: Codable, Identifiable {
     let summary: String
     let suffix: String
     let height: Int?
+    let sharePage: URL?
 
-    init(url: URL, title: String, kind: Kind, summary: String, suffix: String = "", height: Int? = nil) {
-        id = UUID()
+    init(url: URL, title: String, kind: Kind, summary: String, suffix: String = "", height: Int? = nil,
+         sharePage: URL? = nil, id: UUID = UUID()) {
+        self.id = id
         self.url = url
         self.title = title
         self.kind = kind
         self.summary = summary
         self.suffix = suffix
         self.height = height
+        self.sharePage = sharePage
     }
 }
 
@@ -28,6 +31,7 @@ enum MediaProbe {
     private static let maximum = 1_048_576
 
     static func inspect(_ link: URL, allowPage: Bool = true) async throws -> [MediaChoice] {
+        if allowPage, Douyin.accepts(link) { return [try await douyin(link)] }
         let (data, response) = try await prefix(link)
         guard let url = response.url else { throw Problem("未取得最终地址。") }
         let type = response.mimeType?.lowercased() ?? ""
@@ -67,6 +71,25 @@ enum MediaProbe {
         }
         guard !choices.isEmpty else { throw Problem("未找到可保存的视频。请从来源获取公开直链，动态网页或登录内容无法直接读取。") }
         return Array(choices.prefix(30))
+    }
+
+    static func retryChoice(_ choice: MediaChoice) async throws -> MediaChoice {
+        if let page = choice.sharePage, Douyin.accepts(page) {
+            return try await douyin(page, taskID: choice.id)
+        }
+        try await verifySelected(choice)
+        return choice
+    }
+
+    private static func douyin(_ link: URL, taskID: UUID = UUID()) async throws -> MediaChoice {
+        let playback = try await Douyin.resolve(link)
+        var summary = "抖音 · MP4"
+        if let duration = playback.video.duration { summary += " · \(Int(duration.rounded())) 秒" }
+        if let size = playback.size {
+            summary += " · " + ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
+        }
+        return MediaChoice(url: playback.url, title: playback.video.title, kind: .file, summary: summary,
+                           suffix: "mp4", sharePage: playback.page, id: taskID)
     }
 
     static func checkAsset(_ url: URL) async throws -> (height: Int, duration: Double) {

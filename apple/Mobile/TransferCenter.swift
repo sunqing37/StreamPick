@@ -85,7 +85,12 @@ final class TransferCenter: NSObject, ObservableObject, URLSessionDownloadDelega
         for i in transfers.indices {
             let item = transfers[i]
             guard tasks[item.id] == nil else { continue }
-            if let file = item.file, fm.fileExists(atPath: file.path) {
+            // A background download can finish moving the file just before the app is terminated.
+            if item.choice.kind == .file, item.relativePath == nil,
+               let saved = try? destination(for: item), fm.fileExists(atPath: saved.path) {
+                try? record(saved, for: i)
+            }
+            if let file = transfers[i].file, fm.fileExists(atPath: file.path) {
                 if item.stage != .complete { validate(item.id) }
             } else if item.stage != .failed {
                 transfers[i].stage = .failed
@@ -133,9 +138,24 @@ final class TransferCenter: NSObject, ObservableObject, URLSessionDownloadDelega
         try Inbox.support().appendingPathComponent("Resume/\(id.uuidString).data")
     }
 
+    private func destination(for item: MobileTransfer) throws -> URL {
+        guard ["mp4", "mov"].contains(item.choice.suffix) else { throw Problem("不支持的文件类型。") }
+        return try Inbox.support().appendingPathComponent("Media", isDirectory: true)
+            .appendingPathComponent(item.id.uuidString).appendingPathExtension(item.choice.suffix)
+    }
+
     func start(_ choice: MediaChoice, replacing: UUID? = nil) throws {
         guard usable, !restoring else { throw Problem("任务尚未恢复，请稍后再试。") }
-        guard !transfers.contains(where: { $0.id != replacing && $0.choice.url == choice.url }) else {
+        if let id = replacing {
+            guard id == choice.id, tasks[id] == nil, !checking.contains(id),
+                  transfers.contains(where: { $0.id == id && $0.stage == .failed }) else {
+                throw Problem("任务状态已改变，请刷新后重试。")
+            }
+        }
+        guard !transfers.contains(where: {
+            $0.id != replacing && ($0.choice.url == choice.url ||
+                (choice.sharePage != nil && $0.choice.sharePage == choice.sharePage))
+        }) else {
             throw Problem("该视频已在资料库或下载队列中。")
         }
         let task: URLSessionTask
@@ -147,11 +167,13 @@ final class TransferCenter: NSObject, ObservableObject, URLSessionDownloadDelega
             else { throw Problem("系统无法为此视频创建离线任务。") }
             task = transfer
         case .file:
-            if let id = replacing, let resume = try? resumeFile(id), let data = try? Data(contentsOf: resume) {
+            if let id = replacing, choice.sharePage == nil,
+               let resume = try? resumeFile(id), let data = try? Data(contentsOf: resume) {
                 task = files.downloadTask(withResumeData: data)
-                try? fm.removeItem(at: resume)
             } else {
-                task = files.downloadTask(with: choice.url)
+                var request = URLRequest(url: choice.url)
+                if choice.sharePage != nil { request.setValue(Douyin.agent, forHTTPHeaderField: "User-Agent") }
+                task = files.downloadTask(with: request)
             }
         case .candidate: throw Problem("请先检查视频来源。")
         }
@@ -161,9 +183,11 @@ final class TransferCenter: NSObject, ObservableObject, URLSessionDownloadDelega
         transfers.insert(MobileTransfer(choice: choice), at: 0)
         do { try write() } catch {
             transfers = previous
+            task.taskDescription = nil
             task.cancel()
             throw Problem("无法写入任务，请检查可用空间。")
         }
+        if let id = replacing, let resume = try? resumeFile(id) { try? fm.removeItem(at: resume) }
         tasks[choice.id] = task
         task.resume()
     }
@@ -217,11 +241,13 @@ final class TransferCenter: NSObject, ObservableObject, URLSessionDownloadDelega
                   [200, 206].contains(response.statusCode),
                   let url = response.url, (try? PickRequest.checkedURL(url.absoluteString)) != nil
             else { throw Problem("来源链接失效，请重新获取授权地址。") }
-            let item = transfers[i]
-            let directory = try Inbox.support().appendingPathComponent("Media")
-            try fm.createDirectory(at: directory, withIntermediateDirectories: true)
-            let target = directory.appendingPathComponent(item.id.uuidString).appendingPathExtension(item.choice.suffix)
-            try fm.moveItem(at: location, to: target)
+            let target = try destination(for: transfers[i])
+            try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if fm.fileExists(atPath: target.path) {
+                _ = try fm.replaceItemAt(target, withItemAt: location)
+            } else {
+                try fm.moveItem(at: location, to: target)
+            }
             try record(target, for: i)
         } catch {
             transfers[i].stage = .failed
@@ -260,7 +286,8 @@ final class TransferCenter: NSObject, ObservableObject, URLSessionDownloadDelega
         let id = transfers[i].id
         tasks.removeValue(forKey: id)
         if let error {
-            if let data = (error as NSError).userInfo[NSURLSessionDownloadTaskResumeData] as? Data,
+            if transfers[i].choice.sharePage == nil,
+               let data = (error as NSError).userInfo[NSURLSessionDownloadTaskResumeData] as? Data,
                let file = try? resumeFile(id) { try? Inbox.save(data, to: file) }
             transfers[i].stage = .failed
             transfers[i].message = (error as NSError).code == NSURLErrorCannotWriteToFile
@@ -275,8 +302,14 @@ final class TransferCenter: NSObject, ObservableObject, URLSessionDownloadDelega
     }
 
     private func validate(_ id: UUID) {
-        guard let item = transfers.first(where: { $0.id == id }), let file = item.file,
+        guard let index = transfers.firstIndex(where: { $0.id == id }), let file = transfers[index].file,
               checking.insert(id).inserted else { return }
+        transfers[index].stage = .checking
+        transfers[index].message = ""
+        let item = transfers[index]
+        func currentIndex() -> Int? {
+            transfers.firstIndex { $0.id == id && $0.stage == .checking && $0.file == file }
+        }
         Task {
             defer {
                 checking.remove(id)
@@ -291,12 +324,12 @@ final class TransferCenter: NSObject, ObservableObject, URLSessionDownloadDelega
                 guard item.choice.height == nil || item.choice.height == info.height else {
                     throw Problem("实际分辨率与来源不符，请重新选择。")
                 }
-                guard let i = transfers.firstIndex(where: { $0.id == id }) else { return }
+                guard let i = currentIndex() else { return }
                 transfers[i].stage = .complete
                 transfers[i].message = "\(info.height)p · \(Int(info.duration)) 秒"
                 transfers[i].progress = 1
             } catch {
-                guard let i = transfers.firstIndex(where: { $0.id == id }) else { return }
+                guard let i = currentIndex() else { return }
                 try? fm.removeItem(at: file)
                 transfers[i].relativePath = nil
                 transfers[i].stage = .failed

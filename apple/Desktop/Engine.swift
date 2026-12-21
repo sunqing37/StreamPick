@@ -44,18 +44,20 @@ struct Track: Codable, Identifiable {
 
 struct SourceInfo: Codable {
     let title: String
+    let sharePage: URL?
     let duration: Double?
     let videos: [Track]
     let audios: [Track]
 
-    init(_ data: Data) throws {
+    init(_ data: Data, playback: Douyin.Playback? = nil) throws {
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               root["entries"] == nil,
               (root["is_live"] as? Bool) != true,
               !["is_live", "is_upcoming", "post_live"].contains(root["live_status"] as? String ?? ""),
               (root["has_drm"] as? Bool) != true
         else { throw Problem("请提供单个未受保护的点播视频，暂不支持直播或播放列表。") }
-        title = String((root["title"] as? String ?? "视频").prefix(180))
+        title = playback?.video.title ?? String((root["title"] as? String ?? "视频").prefix(180))
+        sharePage = playback?.page
         duration = (root["duration"] as? NSNumber)?.doubleValue
         let tracks = (root["formats"] as? [[String: Any]] ?? [root]).compactMap(Track.init)
         audios = tracks.filter { !$0.hasVideo && $0.hasAudio }.reversed()
@@ -142,20 +144,22 @@ final class Engine: @unchecked Sendable {
                           "--no-warnings", "--quiet", "--socket-timeout", "30",
                           "--match-filter", "!is_live & !has_drm"]
 
-    func inspect(_ link: String) throws -> SourceInfo {
-        let url = try PickRequest.checkedURL(link)
-        let data = try run("yt-dlp", common + ["--dump-single-json", "--", url.absoluteString],
-                           failure: "解析失败。请检查链接是否过期、需要登录或属于受保护内容。")
-        return try SourceInfo(data)
+    private func options(fromShare: Bool) -> [String] {
+        common + (fromShare ? ["--force-generic-extractor", "--user-agent", Douyin.agent] : [])
     }
 
-    func download(_ link: String, plan: DownloadPlan, in folder: URL,
+    func inspect(_ url: URL, playback: Douyin.Playback?) throws -> SourceInfo {
+        let data = try run("yt-dlp", options(fromShare: playback != nil) + ["--dump-single-json", "--", url.absoluteString],
+                           failure: "解析失败。请检查链接是否过期、需要登录或属于受保护内容。")
+        return try SourceInfo(data, playback: playback)
+    }
+
+    func download(_ url: URL, plan: DownloadPlan, in folder: URL, fromShare: Bool,
                   status: @escaping (String) -> Void) throws -> URL {
-        let url = try PickRequest.checkedURL(link)
         let ffmpeg = try executable("ffmpeg")
         _ = try executable("ffprobe")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let args = common + [
+        let args = options(fromShare: fromShare) + [
             "--ffmpeg-location", ffmpeg.deletingLastPathComponent().path,
             "--continue", "--abort-on-unavailable-fragments",
             "-f", plan.selector, "--paths", folder.path, "--output", "video.%(ext)s",

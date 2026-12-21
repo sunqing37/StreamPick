@@ -36,21 +36,32 @@ final class ShareController: UIViewController {
             for type in [UTType.url.identifier, UTType.plainText.identifier] {
                 for provider in providers where provider.hasItemConformingToTypeIdentifier(type) {
                     guard let item = try? await provider.loadItem(forTypeIdentifier: type, options: nil) else { continue }
-                    var proposed = item as? URL
-                    if let text = item as? String {
-                        let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
-                        proposed = detector?.firstMatch(in: text, range: NSRange(text.startIndex..., in: text))?.url
+                    if let url = item as? URL, let valid = try? PickRequest.checkedURL(url.absoluteString) {
+                        showLink(valid)
+                        return
                     }
-                    if let url = proposed, let valid = try? PickRequest.checkedURL(url.absoluteString) {
-                        link = valid
-                        label.text = valid.host
-                        button.isEnabled = true
+                    if let text = item as? String ?? (item as? NSAttributedString)?.string,
+                       let valid = try? PickRequest.linkFromShareText(text) {
+                        showLink(valid)
                         return
                     }
                 }
             }
+            for input in inputs {
+                if let text = input.attributedContentText?.string,
+                   let valid = try? PickRequest.linkFromShareText(text) {
+                    showLink(valid)
+                    return
+                }
+            }
             label.text = "分享内容中没有可用的网页链接。"
         }
+    }
+
+    private func showLink(_ url: URL) {
+        link = url
+        label.text = url.host
+        button.isEnabled = true
     }
 
     @objc private func sendLink() {

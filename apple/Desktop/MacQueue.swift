@@ -33,6 +33,7 @@ final class MacQueue: ObservableObject {
     @Published var draft = ""
     private var accepted = Set<UUID>()
     private var active: (id: UUID, runner: Engine)?
+    private var operation: Task<Void, Never>?
     private var timer: Timer?
     private var usable = true
     private var database: URL { get throws { try Inbox.support().appendingPathComponent("MacQueue.json") } }
@@ -103,7 +104,7 @@ final class MacQueue: ObservableObject {
 
     func submit(_ text: String) {
         do {
-            let link = try PickRequest.checkedURL(text.trimmingCharacters(in: .whitespacesAndNewlines))
+            let link = try PickRequest.linkFromShareText(text)
             try accept(PickRequest(url: link))
             draft = ""
             advance()
@@ -151,6 +152,7 @@ final class MacQueue: ObservableObject {
         guard let i = jobs.firstIndex(where: { $0.id == id }) else { return }
         if active?.id == id {
             jobs[i].phase = .stopping
+            operation?.cancel()
             active?.runner.cancel()
         } else {
             clean(id)
@@ -161,6 +163,7 @@ final class MacQueue: ObservableObject {
     }
 
     func terminate() {
+        operation?.cancel()
         active?.runner.cancel()
         persist()
     }
@@ -182,17 +185,30 @@ final class MacQueue: ObservableObject {
         active = (job.id, runner)
         jobs[i].phase = job.plan == nil ? .inspecting : .transferring
         persist()
-        Task {
+        operation = Task {
             defer {
+                operation = nil
                 active = nil
                 persist()
                 advance()
             }
             do {
+                // Re-resolve the share page at download time so a queued CDN URL cannot expire.
+                let page = try PickRequest.checkedURL(job.request.pageUrl)
+                let source = try PickRequest.checkedURL(job.request.source)
+                let link = job.info?.sharePage ?? (Douyin.accepts(page) ? page : source)
+                let playback: Douyin.Playback?
+                if Douyin.accepts(link), job.plan == nil || job.info?.sharePage != nil {
+                    playback = try await Douyin.resolve(link)
+                } else {
+                    playback = nil
+                }
+                try Task.checkCancellation()
+                let target = playback?.url ?? source
                 if let plan = job.plan {
                     let folder = try staging(job.id)
                     let temporary = try await Task.detached { [weak self] in
-                        try runner.download(job.request.source, plan: plan, in: folder) { line in
+                        try runner.download(target, plan: plan, in: folder, fromShare: playback != nil) { line in
                             Task { @MainActor in self?.update(job.id, line) }
                         }
                     }.value
@@ -204,7 +220,7 @@ final class MacQueue: ObservableObject {
                     jobs[index].detail = output.lastPathComponent
                     clean(job.id)
                 } else {
-                    let info = try await Task.detached { try runner.inspect(job.request.source) }.value
+                    let info = try await Task.detached { try runner.inspect(target, playback: playback) }.value
                     guard let index = jobs.firstIndex(where: { $0.id == job.id }),
                           jobs[index].phase != .stopping else { throw CancellationError() }
                     jobs[index].info = info

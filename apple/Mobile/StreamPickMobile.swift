@@ -49,19 +49,22 @@ private struct MobileHome: View {
                 }
                 Section {
                     HStack {
-                        TextField("粘贴视频或网页链接", text: $draft)
+                        TextField("粘贴链接或分享文案", text: $draft)
                             .textContentType(.URL).keyboardType(.URL)
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
                             .onSubmit { inspect() }
-                        PasteButton(payloadType: String.self) { items in draft = items.first ?? "" }
-                            .labelStyle(.iconOnly)
+                        PasteButton(payloadType: String.self) { items in
+                            guard let text = items.first else { return }
+                            draft = (try? PickRequest.linkFromShareText(text))?.absoluteString ?? text
+                        }
+                        .labelStyle(.iconOnly)
                     }
                     Button { inspect() } label: {
                         Label("检查来源与清晰度", systemImage: "magnifyingglass")
                             .frame(maxWidth: .infinity)
                     }.buttonStyle(.borderedProminent).disabled(draft.isEmpty || center.restoring)
                 } footer: {
-                    Text("支持 MP4、MOV 和未加密 HLS 点播。仅保存你有权下载的内容。")
+                    Text("可粘贴抖音分享文案、MP4、MOV 或未加密 HLS 点播链接。仅保存你有权下载的内容。")
                 }
                 if !center.incoming.isEmpty {
                     Section("来自分享") {
@@ -116,7 +119,7 @@ private struct MobileHome: View {
 
     private func inspect() {
         do {
-            let link = try PickRequest.checkedURL(draft.trimmingCharacters(in: .whitespacesAndNewlines))
+            let link = try PickRequest.linkFromShareText(draft)
             selection = PickRequest(url: link)
         } catch { center.notice = error.localizedDescription }
     }
@@ -149,8 +152,8 @@ private struct MobileHome: View {
                         Task {
                             defer { retrying = nil }
                             do {
-                                try await MediaProbe.verifySelected(item.choice)
-                                try center.start(item.choice, replacing: item.id)
+                                let choice = try await MediaProbe.retryChoice(item.choice)
+                                try center.start(choice, replacing: item.id)
                             } catch { center.notice = (error as? Problem)?.text ?? "重试失败，请重新获取链接。" }
                         }
                     }.disabled(retrying != nil)

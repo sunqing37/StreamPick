@@ -18,9 +18,13 @@ open StreamPick.xcodeproj
 - 运行 `StreamPickMac` 会嵌入 `StreamPickSafari` 和命令行宿主 `StreamPickHost`。桌面端按非沙盒发行设计，发布前需要开发者签名、公证及依赖许可复核。
 - 已配置 Darwin SDK、Swift、链接器及 ldid 的 WSL 环境可用 `python3 -X utf8 build-wsl.py` 交叉编译 ARM64 开发包，输出到仓库的 `dist/`。临时签名不能替代 iOS 真机的描述文件或正式签名，也无法保证系统授予 App Group 权限。
 
+## 抖音公开视频
+
+iPhone、iPad 和 Mac 都能粘贴含链接的分享文案，也支持抖音短链和作品页。iOS 分享菜单可发送网址或文字，Mac 支持拖入网址或文字。应用从公开分享页读取该作品的原始播放地址，保留来源水印。链接过期后重试时会重新解析。直播、图文和需登录的作品不在支持范围内。
+
 ## 设置、检查更新和反馈
 
-在 Mac 应用菜单中或下载队列上方打开「设置」。在 iPhone、iPad 主界面右上角点击齿轮打开「设置」。设置页显示当前版本和构建号，本次版本为 `0.0.1`（构建 `3`）。
+在 Mac 应用菜单中或下载队列上方打开「设置」。在 iPhone、iPad 主界面右上角点击齿轮打开「设置」。设置页显示当前版本和构建号，本次版本为 `0.0.1`（构建 `4`）。
 
 在设置页点击「检查更新」后，应用查询 GitHub 最新稳定版，按数字逐段比较 `v0.0.1` 格式的标签和本机版本。后续发布时同步提高 `project.yml` 中的 `MARKETING_VERSION` 和 `CURRENT_PROJECT_VERSION`，仅改构建号不会提示更新。[GitHub 最新稳定版](https://github.com/sunqing37/StreamPick/releases/latest)
 

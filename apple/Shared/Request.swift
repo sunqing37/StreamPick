@@ -34,6 +34,24 @@ struct PickRequest: Codable, Identifiable {
         return url
     }
 
+    private static let shareLinks = try! NSRegularExpression(
+        pattern: #"https?://[^\s<>"，。；：！？、（）【】《》「」『』“”]+"#,
+        options: .caseInsensitive
+    )
+
+    static func linkFromShareText(_ text: String) throws -> URL {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let url = try? checkedURL(trimmed) { return url }
+
+        let punctuation = CharacterSet(charactersIn: ".,;!?'\u{2019}")
+        for match in shareLinks.matches(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)) {
+            guard let range = Range(match.range, in: trimmed) else { continue }
+            let candidate = trimmed[range].trimmingCharacters(in: punctuation)
+            if let url = try? checkedURL(candidate) { return url }
+        }
+        throw Problem("请输入完整的 HTTP 或 HTTPS 视频链接。")
+    }
+
     static func parse(_ data: Data) throws -> Self {
         guard data.count <= 65536,
               let dict = try JSONSerialization.jsonObject(with: data) as? [String: Any],

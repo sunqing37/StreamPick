@@ -1,4 +1,14 @@
+import CoreTransferable
 import SwiftUI
+
+private struct DroppedLink: Transferable {
+    let text: String
+
+    static var transferRepresentation: some TransferRepresentation {
+        ProxyRepresentation(importing: { (url: URL) in DroppedLink(text: url.absoluteString) })
+        ProxyRepresentation(importing: { (text: String) in DroppedLink(text: text) })
+    }
+}
 
 @main
 struct StreamPickMac: App {
@@ -51,7 +61,7 @@ private struct QueueView: View {
         VStack(alignment: .leading, spacing: 16) {
             Masthead(caption: "从浏览器发送，或将授权点播链接拖到窗口")
             HStack {
-                TextField("粘贴网页或视频地址", text: $model.draft)
+                TextField("粘贴链接或分享文案", text: $model.draft)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit { model.submit(model.draft) }
                 Button("粘贴") { model.draft = NSPasteboard.general.string(forType: .string) ?? "" }
@@ -92,9 +102,9 @@ private struct QueueView: View {
         .padding(22)
         .frame(minWidth: 660, minHeight: 430)
         .tint(.lagoon)
-        .dropDestination(for: URL.self) { urls, _ in
-            for url in urls.prefix(20) { model.submit(url.absoluteString) }
-            return !urls.isEmpty
+        .dropDestination(for: DroppedLink.self) { items, _ in
+            for item in items.prefix(20) { model.submit(item.text) }
+            return !items.isEmpty
         }
         .sheet(item: $selection) { item in
             if let info = item.info {
