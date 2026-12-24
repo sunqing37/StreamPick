@@ -70,12 +70,7 @@ internal static partial class Engine
                 throw new MediaError("导出文件校验失败，原视频已保留。");
             token.ThrowIfCancellationRequested();
             var name = Path.GetFileNameWithoutExtension(input) + " - 去水印";
-            for (int n = 1; ; n++)
-            {
-                var target = Path.Combine(folder, name + (n == 1 ? "" : $" ({n})") + ".mp4");
-                try { File.Move(work, target); return target; }
-                catch (IOException) when (File.Exists(target)) { }
-            }
+            return Publish(work, folder, name, ".mp4");
         }
         finally { if (File.Exists(work)) File.Delete(work); }
     }
@@ -151,26 +146,12 @@ public sealed partial class MainWindow
                 PrimaryButtonText = "导出 MP4 副本", CloseButtonText = "取消"
             };
             if (await dialog.ShowAsync() != ContentDialogResult.Primary || closing) return;
-            var bar = new ProgressBar { Width = 320 };
-            var busy = new ContentDialog { XamlRoot = PageRoot.XamlRoot, Title = "正在修补画面",
-                Content = bar, CloseButtonText = "取消导出" };
-            busy.CloseButtonClick += (_, _) => cancel.Cancel();
-            busy.Closing += (_, _) => { if (editing != null) cancel.Cancel(); };
-            var showing = busy.ShowAsync();
-            try
-            {
-                var copy = await Engine.RemoveMark(file, size, Areas(), trim.IsChecked == true ? content : size.Seconds,
-                    new Progress<double>(p => bar.Value = p), cancel.Token);
-                library.Jobs.Insert(0, new Job { Request = job.Request with { RequestId = Guid.NewGuid() },
-                    Title = job.Title + " - 去水印", Output = copy, State = "已完成" });
-                Save();
-                Render();
-            }
-            finally
-            {
-                editing = null;
-                if (!closing) { busy.Hide(); await showing; }
-            }
+            var copy = await ExportWithProgress("正在修补画面", cancel,
+                progress => Engine.RemoveMark(file, size, Areas(), trim.IsChecked == true ? content : size.Seconds,
+                    progress, cancel.Token));
+            AddCopy(job, copy, "去水印");
+            Save();
+            if (!closing) Render();
         }
         catch (OperationCanceledException) { }
         catch (Exception) { if (!closing) Warn("未能导出去水印副本，请检查原视频、磁盘空间和 FFmpeg。原片未修改。"); }

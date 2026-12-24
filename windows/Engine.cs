@@ -59,6 +59,8 @@ internal static partial class Engine
                 throw new MediaError("空间不足，请清理磁盘后继续。");
             if (error.Contains("DRM", StringComparison.OrdinalIgnoreCase))
                 throw new MediaError("无法保存受保护的内容。");
+            if (tool == "ffmpeg")
+                throw new MediaError("视频处理失败，请检查文件、编码支持和目标目录权限。");
             if (error.Contains("[Douyin]", StringComparison.OrdinalIgnoreCase))
                 throw new MediaError("抖音分享页未提供可用的公开视频，请确认作品仍可访问，或在浏览器中播放后用扩展选择视频。");
             if (error.Contains("403") || error.Contains("login", StringComparison.OrdinalIgnoreCase))
@@ -176,22 +178,31 @@ internal static partial class Engine
             .Take(90).ToArray()).Trim().TrimEnd('.');
         if (name.Length == 0 || Regex.IsMatch(name, @"^(con|prn|aux|nul|com\d|lpt\d)(\.|$)", RegexOptions.IgnoreCase))
             name = "StreamPick-" + name;
-        string ext = Path.GetExtension(file);
-        // Publish via a temporary file on the destination volume, never overwrite an existing download.
-        string pending = Path.Combine(plan.Folder, $".{Guid.NewGuid():N}.partial");
+        return await CopyVideo(file, plan.Folder, name, token);
+    }
+
+    private static async Task<string> CopyVideo(string file, string folder, string name, CancellationToken token)
+    {
+        string pending = Path.Combine(folder, $".{Guid.NewGuid():N}.partial");
         try
         {
             await using (var source = File.OpenRead(file))
             await using (var target = new FileStream(pending, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 await source.CopyToAsync(target, token);
             token.ThrowIfCancellationRequested();
-            for (int n = 1; ; n++)
-            {
-                var destination = Path.Combine(plan.Folder, name + (n == 1 ? "" : $" ({n})") + ext);
-                try { File.Move(pending, destination); return destination; }
-                catch (IOException) when (File.Exists(destination)) { }
-            }
+            return Publish(pending, folder, name, Path.GetExtension(file));
         }
         finally { if (File.Exists(pending)) File.Delete(pending); }
+    }
+
+    // Move the completed file on the destination volume without replacing an existing file.
+    private static string Publish(string pending, string folder, string name, string ext)
+    {
+        for (int n = 1; ; n++)
+        {
+            var destination = Path.Combine(folder, name + (n == 1 ? "" : $" ({n})") + ext);
+            try { File.Move(pending, destination); return destination; }
+            catch (IOException) when (File.Exists(destination)) { }
+        }
     }
 }

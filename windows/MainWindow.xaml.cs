@@ -20,11 +20,13 @@ internal sealed class Job
     public string? Error { get; set; }
     public Plan? Plan { get; set; }
     public string? Output { get; set; }
+    public bool PendingMp4 { get; set; }
     [JsonIgnore] public Media? Media { get; set; }
 }
 
 internal sealed class Library
 {
+    public bool AutoConvertMp4 { get; set; }
     public string Folder { get; set; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "StreamPick");
     public List<Job> Jobs { get; set; } = [];
@@ -54,6 +56,7 @@ public sealed partial class MainWindow : Window
                 library = JsonSerializer.Deserialize<Library>(File.ReadAllBytes(FileName), Storage.Json) ?? new();
                 foreach (var job in library.Jobs)
                 {
+                    if (job.Plan == null || job.Output == null) job.PendingMp4 = false;
                     if (job.State is "下载中" or "正在暂停") job.State = "已暂停";
                     if (job.State is "解析中" or "待选轨") job.State = "排队中";
                 }
@@ -170,13 +173,17 @@ public sealed partial class MainWindow : Window
         catch { Warn("无法读取拖入的链接。"); }
     }
 
-    private async void ChooseFolder(object sender, RoutedEventArgs e)
+    private async Task<string?> PickFolder()
     {
         var picker = new FolderPicker();
         picker.FileTypeFilter.Add("*");
         WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
-        var folder = await picker.PickSingleFolderAsync();
-        if (folder != null) { Location.Text = library.Folder = folder.Path; Save(); }
+        return (await picker.PickSingleFolderAsync())?.Path;
+    }
+
+    private async void ChooseFolder(object sender, RoutedEventArgs e)
+    {
+        if (await PickFolder() is { Length: > 0 } folder) { Location.Text = library.Folder = folder; Save(); }
     }
 
     private async void ShowExtension(object sender, RoutedEventArgs e)
@@ -259,12 +266,12 @@ public sealed partial class MainWindow : Window
     private async void Pump()
     {
         if (running != null || closing) return;
-        while (!closing && library.Jobs.LastOrDefault(j => j.State == "排队中") is { } job)
+        while (!closing && library.Jobs.LastOrDefault(j => j.State == "排队中" || j.PendingMp4) is { } job)
         {
             running = job;
             using var source = new CancellationTokenSource();
             cancellation = source;
-            job.State = job.Plan == null ? "解析中" : "下载中";
+            if (!job.PendingMp4) job.State = job.Plan == null ? "解析中" : "下载中";
             Render();
             Save();
             try
@@ -285,9 +292,15 @@ public sealed partial class MainWindow : Window
                         row.Text.Text = p.Item1 + (p.Item2 < 0 ? "" : $"  {p.Item2:0.#}%");
                         tray.Update(row.Text.Text);
                     });
-                    job.Output = await Engine.Download(job.Request, job.Title, job.Plan, progress, source.Token);
-                    job.State = "已完成";
-                    Clean(job);
+                    if (!job.PendingMp4)
+                    {
+                        job.Output = await Engine.Download(job.Request, job.Title, job.Plan, progress, source.Token);
+                        job.State = "已完成";
+                        Clean(job);
+                        job.PendingMp4 = library.AutoConvertMp4 &&
+                            !Path.GetExtension(job.Output).Equals(".mp4", StringComparison.OrdinalIgnoreCase);
+                    }
+                    if (job.PendingMp4) await AutoConvert(job, progress, source.Token);
                 }
             }
             catch (OperationCanceledException) { job.State = "已暂停"; }
@@ -334,13 +347,18 @@ public sealed partial class MainWindow : Window
             }
             if (running == job)
             {
-                ActionButton(job.Plan == null ? "停止" : "暂停", () => cancellation?.Cancel());
+                ActionButton(job.Output != null ? "取消转码" : job.Plan == null ? "停止" : "暂停", () =>
+                {
+                    if (job.PendingMp4) { job.PendingMp4 = false; Save(); }
+                    cancellation?.Cancel();
+                });
             }
             else
             {
                 if (job.Output != null)
                 {
                     ActionButton("打开目录", () => Reveal(job.Output), true);
+                    ActionButton("导出", () => ExportVideo(job));
                     ActionButton("去水印", () => EditWatermark(job));
                 }
                 else if (job.State == "待选轨") ActionButton("选择画质", () => SelectTracks(job), true);

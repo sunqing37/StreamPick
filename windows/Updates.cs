@@ -97,6 +97,12 @@ public sealed partial class MainWindow
     private async void ShowSettings(object sender, RoutedEventArgs e)
     {
         if (dialogOpen) return;
+        var convert = new ToggleSwitch
+        {
+            Header = "下载完成后自动转为 MP4", IsOn = library.AutoConvertMp4,
+            OnContent = "开启", OffContent = "关闭"
+        };
+        convert.Toggled += (_, _) => { library.AutoConvertMp4 = convert.IsOn; Save(); };
         var settings = new ContentDialog
         {
             XamlRoot = PageRoot.XamlRoot, Title = "设置",
@@ -106,6 +112,12 @@ public sealed partial class MainWindow
                 Children =
                 {
                     new TextBlock { Text = $"拾流 StreamPick  ·  v{ReleasePackage.Current}", FontSize = 18 },
+                    convert,
+                    new TextBlock
+                    {
+                        Text = "在原目录另存 MP4 副本，保留原视频。已是 MP4 的文件将跳过。",
+                        TextWrapping = TextWrapping.Wrap, MaxWidth = 360
+                    },
                     new TextBlock
                     {
                         Text = "从 GitHub 检查最新正式版。意见反馈会打开 GitHub 公开议题页面，你可以编辑内容后再提交。",

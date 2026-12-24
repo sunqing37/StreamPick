@@ -34,6 +34,7 @@ fun DownloadList(entries: List<Entry>, library: Library, play: (Entry) -> Unit, 
     val context = LocalContext.current
     var filter by rememberSaveable { mutableIntStateOf(0) }
     var editing by remember { mutableStateOf<Entry?>(null) }
+    var exportId by rememberSaveable { mutableStateOf<String?>(null) }
     val shown = entries.filter { when (filter) {
         1 -> !it.complete
         2 -> it.complete && !it.source.stream
@@ -68,15 +69,18 @@ fun DownloadList(entries: List<Entry>, library: Library, play: (Entry) -> Unit, 
             }
         }
         items(shown, key = { it.id }) { entry ->
-            EntryCard(entry, library, play, inspect) { editing = entry }
+            EntryCard(entry, library, play, inspect, { editing = entry }, { exportId = entry.id })
         }
     }
     editing?.let { WatermarkDialog(it, library) { editing = null } }
+    entries.firstOrNull { it.id == exportId && it.complete }?.let { entry ->
+        ExportDialog(entry, library) { exportId = null }
+    }
 }
 
 @Composable
 private fun EntryCard(entry: Entry, library: Library, play: (Entry) -> Unit,
-                      inspect: (String) -> Unit, edit: () -> Unit) {
+                      inspect: (String) -> Unit, edit: () -> Unit, export: () -> Unit) {
     val context = LocalContext.current
     var confirming by remember { mutableStateOf("") }
     val delete = if (entry.complete) "删除本地内容" else "取消任务"
@@ -94,6 +98,11 @@ private fun EntryCard(entry: Entry, library: Library, play: (Entry) -> Unit,
             if (entry.error.isNotBlank()) Text(entry.error, color = MaterialTheme.colorScheme.error)
             if (entry.state != "删除中") Row(verticalAlignment = Alignment.CenterVertically) {
                 when {
+                    entry.converting -> {
+                        Hint("原视频已保存", Modifier.weight(1f))
+                        TextButton(onClick = { library.cancelConversion(entry) },
+                            enabled = entry.state != "正在取消转换") { Text("取消转换") }
+                    }
                     entry.complete -> {
                         Button(onClick = { play(entry) }) { Text(if (entry.source.stream) "离线播放" else "播放") }
                         if (!entry.source.stream) {
@@ -115,11 +124,16 @@ private fun EntryCard(entry: Entry, library: Library, play: (Entry) -> Unit,
                     }
                     else -> OutlinedButton(onClick = { library.pause(entry) }) { Text("暂停") }
                 }
-                Spacer(Modifier.weight(1f))
-                IconButton(onClick = { confirming = delete }) { Icon(Icons.Default.Delete, delete, tint = Muted) }
+                if (!entry.converting) {
+                    Spacer(Modifier.weight(1f))
+                    IconButton(onClick = { confirming = delete }) { Icon(Icons.Default.Delete, delete, tint = Muted) }
+                }
             }
-            if (entry.complete && entry.source.mime == "video/mp4" && entry.output.isNotBlank()) {
-                OutlinedButton(onClick = edit, modifier = Modifier.fillMaxWidth()) { Text("去水印") }
+            if (entry.complete) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(onClick = export, modifier = Modifier.weight(1f)) { Text("导出视频") }
+                if (entry.source.mime == "video/mp4" && entry.output.isNotBlank()) {
+                    OutlinedButton(onClick = edit, modifier = Modifier.weight(1f)) { Text("去水印") }
+                }
             }
         }
     }
@@ -144,7 +158,16 @@ private fun EntryCard(entry: Entry, library: Library, play: (Entry) -> Unit,
 fun Playback(entry: Entry, close: () -> Unit) {
     val context = LocalContext.current
     val lifecycle = (context as MainActivity).lifecycle
-    val cache = remember(entry.id) { if (entry.source.stream) entry.cache(context) else null }
+    val cache = remember(entry.id) {
+        if (entry.source.stream) runCatching { entry.cache(context) }.getOrNull() else null
+    }
+    if (entry.source.stream && cache == null) {
+        LaunchedEffect(entry.id) {
+            context.message("无法打开离线包，请稍后重试")
+            close()
+        }
+        return
+    }
     var error by remember { mutableStateOf(false) }
     val player = remember(entry.id) {
         val builder = ExoPlayer.Builder(context)

@@ -27,7 +27,7 @@ struct StreamPickMac: App {
         }
         Settings {
             AppSettings()
-                .frame(width: 440, height: 240)
+                .frame(width: 440, height: 340)
                 .tint(.lagoon)
         }
     }
@@ -124,6 +124,16 @@ private struct QueueView: View {
         case .done:
             if let url = job.output {
                 Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                if model.exporting[job.id] != nil {
+                    ProgressView().controlSize(.small)
+                    Button("取消导出") { model.cancelExport(job.id) }
+                } else {
+                    Menu("导出") {
+                        ForEach(VideoFormat.allCases, id: \.self) { format in
+                            Button(format.rawValue + "…") { model.chooseFolder(for: job, format: format) }
+                        }
+                    }.fixedSize()
+                }
             }
         case .failed:
             if job.plan != nil { Button("重试") { model.retry(job.id, fresh: false) } }
@@ -132,7 +142,7 @@ private struct QueueView: View {
             Button(job.phase == .paused ? "继续" : "暂停") { model.pause(job.id) }
         default: ProgressView().controlSize(.small)
         }
-        if job.phase != .stopping {
+        if job.phase != .stopping && model.exporting[job.id] == nil {
             Button(job.phase == .done ? "移除记录" : "取消") { model.remove(job.id) }
         }
     }

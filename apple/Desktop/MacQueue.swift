@@ -13,6 +13,7 @@ struct MacJob: Codable, Identifiable {
     var phase: Phase = .incoming
     var detail = ""
     var output: URL?
+    var autoMP4Target: URL?
     var id: UUID { request.id }
     var title: String {
         if let name = info?.title, !name.isEmpty { return name }
@@ -29,6 +30,7 @@ private struct MacArchive: Codable {
 @MainActor
 final class MacQueue: ObservableObject {
     @Published private(set) var jobs: [MacJob] = []
+    @Published private(set) var exporting: [UUID: Engine] = [:]
     @Published var notice: String?
     @Published var draft = ""
     private var accepted = Set<UUID>()
@@ -36,6 +38,7 @@ final class MacQueue: ObservableObject {
     private var operation: Task<Void, Never>?
     private var timer: Timer?
     private var usable = true
+    private var terminating = false
     private var database: URL { get throws { try Inbox.support().appendingPathComponent("MacQueue.json") } }
 
     init() {
@@ -61,6 +64,9 @@ final class MacQueue: ObservableObject {
             usable = false
             notice = "队列记录无法读取。已保留原文件，请检查应用支持目录。"
             return
+        }
+        for job in jobs where job.phase == .done {
+            if let target = job.autoMP4Target { export(job.id, as: .mp4, to: target, automatic: true) }
         }
         importPending()
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
@@ -149,7 +155,7 @@ final class MacQueue: ObservableObject {
     }
 
     func remove(_ id: UUID) {
-        guard let i = jobs.firstIndex(where: { $0.id == id }) else { return }
+        guard exporting[id] == nil, let i = jobs.firstIndex(where: { $0.id == id }) else { return }
         if active?.id == id {
             jobs[i].phase = .stopping
             operation?.cancel()
@@ -163,9 +169,58 @@ final class MacQueue: ObservableObject {
     }
 
     func terminate() {
+        terminating = true
         operation?.cancel()
         active?.runner.cancel()
+        for runner in exporting.values { runner.cancel() }
         persist()
+    }
+
+    func chooseFolder(for job: MacJob, format: VideoFormat) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "导出"
+        panel.message = "选择\(format.rawValue)导出位置，同名文件会自动改名。"
+        guard panel.runModal() == .OK, let folder = panel.url, let source = job.output else { return }
+        export(job.id, as: format, to: Engine.exportDestination(for: source, as: format, in: folder))
+    }
+
+    func cancelExport(_ id: UUID) {
+        guard let runner = exporting[id] else { return }
+        runner.cancel()
+        if let i = jobs.firstIndex(where: { $0.id == id }), jobs[i].autoMP4Target != nil {
+            jobs[i].autoMP4Target = nil
+            persist()
+        }
+    }
+
+    private func export(_ id: UUID, as format: VideoFormat, to target: URL, automatic: Bool = false) {
+        guard !terminating, exporting[id] == nil, let source = jobs.first(where: { $0.id == id })?.output else { return }
+        let runner = Engine()
+        exporting[id] = runner
+        Task {
+            defer { exporting[id] = nil }
+            let detail: String
+            do {
+                // A previous process may have published the copy before saving the queue.
+                if !automatic || !FileManager.default.fileExists(atPath: target.path) {
+                    try await Task.detached { try runner.export(source, as: format, to: target) }.value
+                }
+                detail = "已导出 \(target.lastPathComponent)"
+                if !automatic { NSWorkspace.shared.activateFileViewerSelecting([target]) }
+            } catch is CancellationError {
+                detail = "已取消导出"
+            } catch {
+                detail = (error as? Problem)?.text ?? "导出失败，请检查原文件、磁盘权限和空间。"
+            }
+            if !terminating, let i = jobs.firstIndex(where: { $0.id == id }) {
+                if automatic { jobs[i].autoMP4Target = nil }
+                jobs[i].detail = detail + " · 原件 " + source.lastPathComponent
+                persist()
+            }
+        }
     }
 
     private func staging(_ id: UUID) throws -> URL {
@@ -219,6 +274,16 @@ final class MacQueue: ObservableObject {
                     jobs[index].phase = .done
                     jobs[index].detail = output.lastPathComponent
                     clean(job.id)
+                    if VideoFormat.autoMP4, output.pathExtension.lowercased() != "mp4" {
+                        let target = Engine.exportDestination(for: output, as: .mp4, in: output.deletingLastPathComponent())
+                        jobs[index].autoMP4Target = target
+                        do {
+                            try write()
+                            export(job.id, as: .mp4, to: target, automatic: true)
+                        } catch {
+                            notice = "保存队列失败，请检查磁盘空间。"
+                        }
+                    }
                 } else {
                     let info = try await Task.detached { try runner.inspect(target, playback: playback) }.value
                     guard let index = jobs.firstIndex(where: { $0.id == job.id }),

@@ -34,6 +34,7 @@ data class Entry(
             .joinToString("") { "%02x".format(it) }
     }
     val complete get() = state == "已完成"
+    val converting get() = state == "正在转 MP4" || state == "正在取消转换"
     val stopped get() = state == "已暂停" || state == "失败"
     val location get() = if (source.stream) "应用内离线" else "Download/StreamPick"
     fun folder(context: Context) = File(context.filesDir, id)
@@ -70,17 +71,48 @@ data class Entry(
 
 class Library(private val context: Context) {
     val records = context.getSharedPreferences("library", Context.MODE_PRIVATE)
+    private val settings = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    var autoMp4: Boolean
+        get() = settings.getBoolean("autoMp4", false)
+        set(value) { settings.edit().putBoolean("autoMp4", value).apply() }
     private val work = WorkManager.getInstance(context)
     fun all() = records.all.values.mapNotNull {
         runCatching { Entry.decode(it as String) }.getOrNull()
     }.sortedByDescending { it.created }
     fun read(id: String) = records.getString(id, null)?.let { Entry.decode(it) }
     private fun write(entry: Entry) = records.edit().putString(entry.id, entry.encode()).apply()
-    fun addCopy(entry: Entry) = write(entry)
+    fun addCopy(entry: Entry, original: Entry? = null) = synchronized(records) {
+        val edit = records.edit().putString(entry.id, entry.encode())
+        if (original != null) {
+            check(read(original.id) == original)
+            edit.putString(original.id, original.copy(state = "已完成", progress = 100).encode())
+        }
+        edit.apply()
+    }
+
+    // Local work must remain runnable after the network-constrained download stops.
+    private fun scheduleLocal(entry: Entry) {
+        val job = OneTimeWorkRequestBuilder<TransferWorker>()
+            .setInputData(workDataOf("id" to entry.id)).build()
+        write(entry.copy(generation = job.id.toString()))
+        work.enqueueUniqueWork(entry.id, ExistingWorkPolicy.REPLACE, job)
+    }
+
+    fun startConversion(entry: Entry) = synchronized(records) {
+        if (read(entry.id)?.generation != entry.generation) throw InterruptedException()
+        scheduleLocal(entry.copy(state = "正在转 MP4", progress = -1))
+    }
+
+    fun cancelConversion(entry: Entry): Unit = synchronized(records) {
+        val current = read(entry.id) ?: return@synchronized
+        if (current.generation == entry.generation && current.state == "正在转 MP4") {
+            scheduleLocal(current.copy(state = "正在取消转换"))
+        }
+    }
 
     fun enqueue(entry: Entry, remove: Boolean = false): Boolean = synchronized(records) {
         val current = read(entry.id)
-        if (current != null && (current.generation != entry.generation ||
+        if (current != null && (current.generation != entry.generation || current.converting ||
                 (!remove && !current.stopped))) return false
         val job = OneTimeWorkRequestBuilder<TransferWorker>()
             .setInputData(workDataOf("id" to entry.id, "remove" to remove))
@@ -94,7 +126,7 @@ class Library(private val context: Context) {
 
     fun pause(entry: Entry): Unit = synchronized(records) {
         val current = read(entry.id) ?: return@synchronized
-        if (current.complete || current.state == "删除中") return@synchronized
+        if (current.complete || current.converting || current.state == "删除中") return@synchronized
         write(current.copy(generation = "", state = "已暂停"))
         work.cancelUniqueWork(entry.id)
         Unit

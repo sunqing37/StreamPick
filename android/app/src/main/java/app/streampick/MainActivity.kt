@@ -148,7 +148,7 @@ private fun App(incoming: Intent?) {
                 0 -> Home(text, { text = it }, busy, entries, ::inspect, { go(2) })
                 1 -> Browser(page, { page = it }, { shelf = it })
                 2 -> DownloadList(entries, library, { player = it }, ::inspect)
-                3 -> SettingsPage()
+                3 -> SettingsPage(library)
             }
         }
     }
@@ -192,13 +192,26 @@ fun SourceRow(source: Source, detail: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun SettingsPage() {
+private fun SettingsPage(library: Library) {
     val context = LocalContext.current
+    var autoMp4 by remember { mutableStateOf(library.autoMp4) }
     var showUpdates by rememberSaveable { mutableStateOf(false) }
     if (showUpdates) UpdateDialog { showUpdates = false }
     LazyColumn(Modifier.widthIn(max = 640.dp).fillMaxSize(), contentPadding = PaddingValues(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { Heading("设置") }
+        item {
+            Surface(shape = CardShape) {
+                ListItem(
+                    headlineContent = { Text("下载后自动转 MP4") },
+                    supportingContent = { Hint("保留原文件或离线包，副本存入 Download/StreamPick。已是 MP4 的文件会跳过。") },
+                    trailingContent = { Switch(checked = autoMp4, onCheckedChange = {
+                        library.autoMp4 = it
+                        autoMp4 = it
+                    }) }
+                )
+            }
+        }
         item {
             Surface(shape = CardShape) {
                 Column {

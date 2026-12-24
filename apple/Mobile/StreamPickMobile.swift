@@ -19,8 +19,13 @@ struct StreamPickMobile: App {
         WindowGroup {
             MobileHome(center: center)
                 .tint(.lagoon)
-                .onChange(of: phase) { _, value in
-                    if value == .active { center.receiveShares() }
+                .onChange(of: phase, initial: true) { _, value in
+                    if value == .active {
+                        center.receiveShares()
+                        center.resumeAutomaticConversions()
+                    } else if value == .background {
+                        center.pauseAutomaticConversions()
+                    }
                 }
         }
     }
@@ -36,6 +41,7 @@ private struct MobileHome: View {
     @State private var draft = ""
     @State private var selection: PickRequest?
     @State private var export: LocalMedia?
+    @State private var temporaryExportDirectory: URL?
     @State private var play: LocalMedia?
     @State private var removing: MobileTransfer?
     @State private var retrying: UUID?
@@ -104,7 +110,10 @@ private struct MobileHome: View {
                 ChoiceSheet(center: center, request: request) { draft = "" }
                     .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
             }
-            .sheet(item: $export) { file in DocumentExport(url: file.url) }
+            .sheet(item: $export, onDismiss: {
+                if let temporaryExportDirectory { try? FileManager.default.removeItem(at: temporaryExportDirectory) }
+                temporaryExportDirectory = nil
+            }) { file in DocumentExport(url: file.url) }
             .fullScreenCover(item: $play) { file in Playback(url: file.url) }
             .alert("拾流", isPresented: Binding(get: { center.notice != nil }, set: { if !$0 { center.notice = nil } })) {
                 Button("知道了") { center.notice = nil }
@@ -131,6 +140,9 @@ private struct MobileHome: View {
             Text(item.choice.kind.rawValue + " · " + item.stage.rawValue)
                 .font(.subheadline.bold()).foregroundStyle(Color.lagoon)
             if !item.message.isEmpty { Text(item.message).font(.footnote).foregroundStyle(.secondary) }
+            if item.stage == .complete, item.choice.kind == .offline {
+                Text("HLS 离线包仅限应用内播放，无法转换或导出。").font(.footnote).foregroundStyle(.secondary)
+            }
             if item.stage == .active || item.stage == .paused {
                 ProgressView(value: item.progress)
             }
@@ -138,9 +150,23 @@ private struct MobileHome: View {
                 switch item.stage {
                 case .complete:
                     if let file = item.file {
-                        Button("播放") { play = LocalMedia(url: file) }
+                        Button("播放") { play = LocalMedia(url: item.mp4Copy ?? file) }
                         if item.choice.kind == .file {
-                            Button("导出到文件") { export = LocalMedia(url: file) }
+                            if center.conversions[item.id] != nil {
+                                ProgressView()
+                                Button("取消转换") { center.cancelConversion(item.id) }
+                            } else {
+                                Menu("导出到文件") {
+                                    ForEach(VideoFormat.allCases, id: \.self) { format in
+                                        Button(format.rawValue) {
+                                            center.convert(item, to: format) { url, directory in
+                                                temporaryExportDirectory = directory
+                                                export = LocalMedia(url: url)
+                                            }
+                                        }
+                                    }
+                                }.disabled(center.preparingExport)
+                            }
                         }
                     }
                 case .checking: ProgressView()
@@ -161,7 +187,7 @@ private struct MobileHome: View {
                 Spacer()
                 Button(item.stage == .complete ? "删除" : "取消", role: .destructive) {
                     if item.stage == .complete { removing = item } else { center.remove(item.id) }
-                }.disabled(retrying == item.id)
+                }.disabled(retrying == item.id || center.conversions[item.id] != nil)
             }.buttonStyle(.borderless)
         }.padding(.vertical, 6)
     }

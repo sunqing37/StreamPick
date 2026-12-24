@@ -11,6 +11,12 @@
 
 默认使用用户目录下的 `Downloads\StreamPick`。任务和临时文件放在 `%LOCALAPPDATA%\StreamPick`，磁盘应能同时容纳下载、合并和最终文件。校验检查可用的高度、时长及音轨是否存在，无法保证缺少语言标签时独立确认语言。解析失败可尝试在扩展中选中媒体直链。
 
+## 转码与导出
+
+在「设置」中开启「下载完成后自动转为 MP4」，之后下载的非 MP4 视频会在原目录生成一份 MP4 副本。默认关闭。转码时可点击「取消转码」，原下载仍然可用。
+
+在已完成任务上点击「导出」，选择格式和保存目录。选「原格式」直接复制，选 MP4、MOV、MKV 会重新编码为 H.264 视频和 AAC 音频，WebM 使用 VP9 和 Opus，AVI 使用 MPEG-4 和 MP3。静音视频保持静音。副本显示在下载队列中，遇到同名文件会自动添加序号。
+
 ## 抖音与去水印
 
 支持粘贴包含网址的分享文案。对抖音短链或单条作品地址，先读取公开移动分享页，按作品 ID 匹配原始播放地址。不复制浏览器会话，下载时重新获取播放地址。受限视频或网站变更可能导致解析失败。
@@ -25,7 +31,7 @@
 
 ## 从源码构建
 
-需要 .NET 10 SDK、PowerShell、NSIS 3（Windows PATH 或 WSL 中的 makensis）和已加入 PATH 的 Windows x64 静态版 ffmpeg.exe、ffprobe.exe。FFmpeg 需要支持 delogo 和 libx264。在仓库根目录执行以下命令。
+需要 .NET 10 SDK、PowerShell、NSIS 3（Windows PATH 或 WSL 中的 makensis）和已加入 PATH 的 Windows x64 静态版 ffmpeg.exe、ffprobe.exe。FFmpeg 需要支持 delogo、libx264、libvpx-vp9、libopus 和 libmp3lame。在仓库根目录执行以下命令。
 
 ```powershell
 .\windows\Package.ps1

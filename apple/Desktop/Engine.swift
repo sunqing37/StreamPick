@@ -184,6 +184,64 @@ final class Engine: @unchecked Sendable {
         return file
     }
 
+    static func exportDestination(for source: URL, as format: VideoFormat, in folder: URL) -> URL {
+        let ext = format == .original ? source.pathExtension : format.suffix
+        let base = source.deletingPathExtension().lastPathComponent
+        let target = folder.appendingPathComponent(base).appendingPathExtension(ext)
+        if !FileManager.default.fileExists(atPath: target.path) { return target }
+        return folder.appendingPathComponent("\(base)-\(UUID().uuidString.prefix(8))").appendingPathExtension(ext)
+    }
+
+    func export(_ source: URL, as format: VideoFormat, to target: URL) throws {
+        let fm = FileManager.default
+        let folder = target.deletingLastPathComponent()
+        let staging = folder.appendingPathComponent(".streampick-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? fm.removeItem(at: staging) }
+        let temp = staging.appendingPathComponent("video").appendingPathExtension(target.pathExtension)
+        if format == .original {
+            try fm.copyItem(at: source, to: temp)
+        } else {
+            var args = ["-nostdin", "-n", "-v", "error", "-xerror", "-protocol_whitelist", "file",
+                        "-i", source.path, "-map", "0:V:0", "-map", "0:a?",
+                        "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-pix_fmt", "yuv420p"]
+            switch format {
+            case .webm:
+                args += ["-c:v", "libvpx-vp9", "-crf", "30", "-b:v", "0", "-row-mt", "1",
+                         "-cpu-used", "4", "-c:a", "libopus", "-b:a", "160k"]
+            case .avi:
+                args += ["-c:v", "mpeg4", "-q:v", "3", "-c:a", "libmp3lame", "-ac", "2", "-b:a", "192k"]
+            default:
+                args += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-c:a", "aac", "-b:a", "192k"]
+                if format != .mkv { args += ["-movflags", "+faststart"] }
+            }
+            let original = try exportInfo(source)
+            _ = try run("ffmpeg", args + [temp.path], failure: "无法转换为 \(format.rawValue)，请检查 FFmpeg 编码器和剩余空间。")
+            let copy = try exportInfo(temp)
+            guard original.audio == copy.audio,
+                  abs(original.seconds - copy.seconds) <= max(1, original.seconds * 0.01)
+            else { throw Problem("导出文件的音轨或时长不符，原视频已保留。") }
+        }
+        lock.lock()
+        defer { lock.unlock() }
+        guard !cancelled else { throw CancellationError() }
+        // Rename on the destination volume without replacing an existing file.
+        try fm.moveItem(at: temp, to: target)
+    }
+
+    private func exportInfo(_ file: URL) throws -> (seconds: Double, audio: Int) {
+        let data = try run("ffprobe", ["-v", "error", "-protocol_whitelist", "file",
+            "-show_entries", "format=duration:stream=codec_type", "-of", "json", file.path],
+            failure: "无法读取视频信息。")
+        guard let result = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let streams = result["streams"] as? [[String: Any]],
+              streams.contains(where: { $0["codec_type"] as? String == "video" }),
+              let format = result["format"] as? [String: Any],
+              let seconds = Double(format["duration"] as? String ?? ""), seconds.isFinite, seconds > 0
+        else { throw Problem("视频缺少画面或时长无效。") }
+        return (seconds, streams.filter { $0["codec_type"] as? String == "audio" }.count)
+    }
+
     private func run(_ tool: String, _ args: [String], failure: String,
                      status: ((String) -> Void)? = nil) throws -> Data {
         let task = Process()

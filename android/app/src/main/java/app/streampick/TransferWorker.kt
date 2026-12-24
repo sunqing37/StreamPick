@@ -14,6 +14,7 @@ import android.os.Environment
 import android.os.SystemClock
 import android.provider.MediaStore
 import androidx.core.app.NotificationCompat
+import androidx.media3.common.MimeTypes
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.offline.DefaultDownloaderFactory
@@ -26,6 +27,9 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 
 class TransferWorker(private val context: Context, params: WorkerParameters) : Worker(context, params) {
@@ -52,8 +56,16 @@ class TransferWorker(private val context: Context, params: WorkerParameters) : W
                     return Result.success()
                 }
                 if (entry.complete) return Result.success()
-                report("下载中", entry.downloaded, entry.progress, force = true)
-                if (entry.source.stream) savePackage() else saveFile()
+                if (entry.state == "正在取消转换") {
+                    library.update(entry.copy(state = "已完成", progress = 100))
+                    return Result.success()
+                }
+                if (entry.converting) {
+                    convertDownload()
+                } else {
+                    report("下载中", entry.downloaded, entry.progress, force = true)
+                    if (entry.source.stream) savePackage() else saveFile()
+                }
                 return Result.success()
             } catch (_: InterruptedException) {
                 return Result.failure()
@@ -68,6 +80,53 @@ class TransferWorker(private val context: Context, params: WorkerParameters) : W
                     state = if (retry) "等待重试" else "失败", error = reason
                 )) }
                 return if (retry) Result.retry() else Result.failure()
+            }
+        }
+    }
+
+    // Persist the original before converting, including the URI needed after a worker restart.
+    private fun saved(output: String = "") {
+        val original = entry.copy(state = "已完成", output = output, progress = 100)
+        if (entry.source.mime != MimeTypes.VIDEO_MP4 && library.autoMp4) {
+            library.startConversion(original)
+        } else {
+            library.update(original)
+        }
+    }
+
+    private fun convertDownload() {
+        try {
+            notifyProgress(entry.state, entry.downloaded, -1, force = true)
+            runBlocking(Dispatchers.Main) {
+                val monitor = launch {
+                    while (true) {
+                        if (isStopped || library.read(entry.id) != entry) {
+                            this@runBlocking.cancel()
+                            break
+                        }
+                        delay(250)
+                    }
+                }
+                try {
+                    exportVideo(context, library, entry, VideoFormat.MP4, null) { percent ->
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - lastReport >= 1000) {
+                            lastReport = now
+                            notifyProgress(entry.state, entry.downloaded, percent)
+                        }
+                    }
+                } finally {
+                    monitor.cancel()
+                }
+            }
+        } catch (_: Exception) {
+            // A stopped worker may resume later. Never retry the download for an export error.
+            if (!isStopped) runCatching {
+                val current = library.read(entry.id)
+                if (current?.generation == entry.generation && current.converting) {
+                    val error = "自动转 MP4 失败，原视频已保留。可检查空间后手动导出。"
+                    library.update(current.copy(state = "已完成", progress = 100, error = error))
+                }
             }
         }
     }
@@ -89,6 +148,10 @@ class TransferWorker(private val context: Context, params: WorkerParameters) : W
         lastReport = now
         entry = entry.copy(state = state, downloaded = count, progress = percent)
         library.update(entry)
+        notifyProgress(state, count, percent, force)
+    }
+
+    private fun notifyProgress(state: String, count: Long, percent: Int, force: Boolean = false) {
         val manager = requireNotNull(context.getSystemService(NotificationManager::class.java))
         manager.createNotificationChannel(NotificationChannel("download", "下载进度", NotificationManager.IMPORTANCE_LOW))
         val intent = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java)
@@ -127,7 +190,7 @@ class TransferWorker(private val context: Context, params: WorkerParameters) : W
             downloader = null
             cache.release()
         }
-        library.update(entry.copy(state = "已完成"))
+        saved()
     }
 
     private fun saveFile() {
@@ -218,7 +281,7 @@ class TransferWorker(private val context: Context, params: WorkerParameters) : W
             values.clear()
             values.put(MediaStore.MediaColumns.IS_PENDING, 0)
             if (resolver.update(uri, values, null, null) != 1) throw IOException()
-            library.update(entry.copy(state = "已完成", output = uri.toString()))
+            saved(uri.toString())
         } catch (e: Exception) {
             resolver.delete(uri, null, null)
             throw e
