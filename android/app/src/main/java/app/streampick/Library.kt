@@ -71,6 +71,14 @@ data class Entry(
 
 class Library(private val context: Context) {
     val records = context.getSharedPreferences("library", Context.MODE_PRIVATE)
+    private val positions = context.getSharedPreferences("playback", Context.MODE_PRIVATE)
+    fun position(entry: Entry) = positions.getLong(entry.id, 0L)
+    fun savePosition(entry: Entry, millis: Long) {
+        val edit = positions.edit()
+        if (millis > 0) edit.putLong(entry.id, millis) else edit.remove(entry.id)
+        edit.apply()
+    }
+
     private val settings = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
     var autoMp4: Boolean
         get() = settings.getBoolean("autoMp4", false)
@@ -133,7 +141,10 @@ class Library(private val context: Context) {
     }
 
     fun forget(entry: Entry) = synchronized(records) {
-        if (read(entry.id)?.generation == entry.generation) records.edit().remove(entry.id).apply()
+        if (read(entry.id)?.generation == entry.generation) {
+            savePosition(entry, 0)
+            records.edit().remove(entry.id).apply()
+        }
     }
 
     fun update(entry: Entry) = synchronized(records) {

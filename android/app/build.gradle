@@ -11,13 +11,14 @@ def canSignRelease = [releaseStore, releaseStorePassword, releaseAlias, releaseK
 android {
     namespace 'app.streampick'
     compileSdk 35
+    sourceSets.main.assets.srcDir '../../assets'
 
     defaultConfig {
         applicationId 'app.streampick'
         minSdk 29
         targetSdk 35
-        versionCode 4
-        versionName '0.0.2'
+        versionCode 5
+        versionName '0.0.3'
     }
     buildFeatures {
         compose true

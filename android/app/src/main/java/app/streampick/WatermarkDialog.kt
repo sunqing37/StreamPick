@@ -145,6 +145,7 @@ internal fun WatermarkDialog(entry: Entry, library: Library, close: () -> Unit) 
 
 @Composable
 private fun RegionPreview(frame: Bitmap, regions: List<Rect>, select: (Rect) -> Unit) {
+    val selectionColor = MaterialTheme.colorScheme.primary
     val ratio = frame.width.toFloat() / frame.height
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Image(frame.asImageBitmap(), "水印区域预览",
@@ -165,7 +166,7 @@ private fun RegionPreview(frame: Bitmap, regions: List<Rect>, select: (Rect) -> 
                     regions.forEach {
                         val pos = Offset(it.left * size.width, it.top * size.height)
                         val area = Size(it.width * size.width, it.height * size.height)
-                        drawRect(Pine.copy(alpha = .32f), pos, area)
+                        drawRect(selectionColor.copy(alpha = .32f), pos, area)
                         drawRect(Color.White, pos, area, style = Stroke(1.5.dp.toPx()))
                     }
                 })

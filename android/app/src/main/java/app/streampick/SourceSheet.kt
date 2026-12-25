@@ -19,8 +19,7 @@ import kotlinx.coroutines.awaitCancellation
 @Composable
 fun SourceSheet(sources: List<Source>, close: () -> Unit, enqueue: (Entry) -> Unit) {
     var selected by remember(sources) { mutableStateOf(sources.singleOrNull()) }
-    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = androidx.compose.ui.graphics.Color.White) {
+    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp)
             .padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             val source = selected
@@ -90,7 +89,7 @@ private fun StreamOptions(source: Source, enqueue: (Entry) -> Unit) {
                 Text("音轨", fontWeight = FontWeight.Bold)
                 tracks.audio.forEach { choice -> Option(choice, audio) { audio = choice } }
             } else Hint("随视频保存原有声音，来源未提供独立音轨。")
-            Hint("仅在拾流内离线播放，不能导出为 MP4。实际大小以下载结果为准。")
+            Hint("保存为离线包。下载完成后，可在更多操作中尝试导出为视频文件。")
             Confirm("保存到应用内") {
                 val keys = runCatching { tracks.keys(video, audio) }.getOrElse {
                     context.message("无法锁定此轨道，请重新选择")
@@ -104,7 +103,7 @@ private fun StreamOptions(source: Source, enqueue: (Entry) -> Unit) {
 
 @Composable
 private fun Option(choice: Choice, selected: Choice?, choose: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = choose).heightIn(min = 40.dp),
+    Row(Modifier.fillMaxWidth().clickable(onClick = choose).heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically) {
         RadioButton(selected = choice == selected, onClick = null)
         Spacer(Modifier.width(12.dp))

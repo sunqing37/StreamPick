@@ -12,7 +12,8 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -169,8 +170,10 @@ fun Browser(page: String, setPage: (String) -> Unit, choose: (List<Source>) -> U
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(horizontal = 4.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { web.goBack() }, enabled = back) { Icon(Icons.Default.ArrowBack, "后退") }
-            OutlinedTextField(address, { address = it }, modifier = Modifier.weight(1f),
-                placeholder = { Text("输入网页地址") }, singleLine = true, shape = RoundedCornerShape(18.dp),
+            TextField(address, { address = it }, modifier = Modifier.weight(1f),
+                placeholder = { Text("输入网页地址") }, singleLine = true, shape = CircleShape,
+                colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
                 keyboardActions = KeyboardActions(onGo = { navigate() }),
                 trailingIcon = { IconButton(onClick = ::navigate) { Icon(Icons.Default.Search, "打开") } })
@@ -183,7 +186,7 @@ fun Browser(page: String, setPage: (String) -> Unit, choose: (List<Source>) -> U
         Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
             if (page.isNotEmpty()) AndroidView(factory = { web }, modifier = Modifier.fillMaxSize())
             else Column(Modifier.padding(28.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Icon(Icons.Default.Search, null, tint = Pine, modifier = Modifier.size(40.dp))
+                Icon(Icons.Default.Search, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(40.dp))
                 Heading("从网页发现视频")
                 Hint("打开已授权的网页并播放视频。拾流会在本机检查当前页的视频链接和播放清单。")
                 Hint("浏览器登录信息不会交给下载任务。只有分片或 blob 地址时，请使用来源提供的下载入口。")
@@ -203,8 +206,7 @@ fun Browser(page: String, setPage: (String) -> Unit, choose: (List<Source>) -> U
                     if (found.isEmpty()) context.message("未找到可保存的视频，请播放后重试")
                     else choose(found.toList())
                 }
-            }, modifier = Modifier.weight(1f), enabled = detecting && page.isNotEmpty(),
-                colors = ButtonDefaults.buttonColors(containerColor = if (found.isEmpty()) Muted else Pine)) {
+            }, modifier = Modifier.weight(1f), enabled = detecting && page.isNotEmpty()) {
                 Icon(painterResource(R.drawable.ic_download), null)
                 Spacer(Modifier.width(6.dp))
                 Text(if (found.isEmpty()) "重新检测" else "发现 ${found.size} 个视频")

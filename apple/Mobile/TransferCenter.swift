@@ -231,6 +231,7 @@ final class TransferCenter: NSObject, ObservableObject, URLSessionDownloadDelega
             }
         }
         if let resume = try? resumeFile(id) { try? fm.removeItem(at: resume) }
+        LocalVideo.forget(id)
         transfers.remove(at: i)
         persist()
     }

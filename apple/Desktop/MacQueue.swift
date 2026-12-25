@@ -14,6 +14,7 @@ struct MacJob: Codable, Identifiable {
     var detail = ""
     var output: URL?
     var autoMP4Target: URL?
+    var mp4Copy: URL?
     var id: UUID { request.id }
     var title: String {
         if let name = info?.title, !name.isEmpty { return name }
@@ -162,6 +163,7 @@ final class MacQueue: ObservableObject {
             active?.runner.cancel()
         } else {
             clean(id)
+            LocalVideo.forget(id)
             jobs.remove(at: i)
         }
         persist()
@@ -203,12 +205,14 @@ final class MacQueue: ObservableObject {
         Task {
             defer { exporting[id] = nil }
             let detail: String
+            var savedMP4 = false
             do {
                 // A previous process may have published the copy before saving the queue.
                 if !automatic || !FileManager.default.fileExists(atPath: target.path) {
                     try await Task.detached { try runner.export(source, as: format, to: target) }.value
                 }
                 detail = "已导出 \(target.lastPathComponent)"
+                savedMP4 = format == .mp4
                 if !automatic { NSWorkspace.shared.activateFileViewerSelecting([target]) }
             } catch is CancellationError {
                 detail = "已取消导出"
@@ -217,6 +221,7 @@ final class MacQueue: ObservableObject {
             }
             if !terminating, let i = jobs.firstIndex(where: { $0.id == id }) {
                 if automatic { jobs[i].autoMP4Target = nil }
+                if savedMP4 { jobs[i].mp4Copy = target }
                 jobs[i].detail = detail + " · 原件 " + source.lastPathComponent
                 persist()
             }

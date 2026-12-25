@@ -4,11 +4,12 @@ using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.ApplicationModel.DataTransfer;
+using Windows.Storage;
+using Windows.Storage.FileProperties;
 using Windows.Storage.Pickers;
 using Windows.System;
-using Windows.UI;
 
 namespace StreamPick;
 
@@ -21,6 +22,8 @@ internal sealed class Job
     public Plan? Plan { get; set; }
     public string? Output { get; set; }
     public bool PendingMp4 { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public long ResumeTicks { get; set; }
     [JsonIgnore] public Media? Media { get; set; }
 }
 
@@ -41,7 +44,7 @@ public sealed partial class MainWindow : Window
     private Job? running;
     private CancellationTokenSource? cancellation;
     private bool closing, dialogOpen;
-    private readonly Dictionary<Job, (TextBlock Text, ProgressBar Bar)> bars = [];
+    private DownloadRow? activeRow;
 
     public MainWindow()
     {
@@ -67,12 +70,19 @@ public sealed partial class MainWindow : Window
                 Warn("无法读取旧队列，已保留备份。");
             }
         }
+        Filter.SelectionChanged += (_, _) => Render();
+        hideExit.Tick += (_, _) =>
+        {
+            hideExit.Stop();
+            ExitFullScreen.Visibility = Visibility.Collapsed;
+        };
         timer.Tick += (_, _) => Import();
         timer.Start();
         Closed += (_, _) =>
         {
             closing = true;
             timer.Stop();
+            StopPlayback();
             tray.Dispose();
             cancellation?.Cancel();
             editing?.Cancel();
@@ -120,7 +130,8 @@ public sealed partial class MainWindow : Window
         var title = string.IsNullOrWhiteSpace(request.Title) ? new Uri(request.Source).Host : request.Title;
         library.Jobs.Insert(0, new() { Request = request, Title = title });
         Notice.IsOpen = false;
-        Render();
+        if (Filter.SelectedIndex == 2) Filter.SelectedIndex = 0;
+        else Render();
         Pump();
         return Save();
     }
@@ -183,7 +194,19 @@ public sealed partial class MainWindow : Window
 
     private async void ChooseFolder(object sender, RoutedEventArgs e)
     {
-        if (await PickFolder() is { Length: > 0 } folder) { Location.Text = library.Folder = folder; Save(); }
+        if (await PickFolder() is not { Length: > 0 } folder) return;
+        library.Folder = folder;
+        ShowFolder();
+        Save();
+    }
+
+    private void ShowFolder()
+    {
+        var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(library.Folder));
+        bool empty = library.Jobs.Count == 0;
+        FolderButton.HorizontalAlignment = empty ? HorizontalAlignment.Center : HorizontalAlignment.Left;
+        Location.Text = empty && name.Length > 0 ? $"保存到 {name}" : library.Folder;
+        ToolTipService.SetToolTip(FolderButton, $"更改保存目录\n{library.Folder}");
     }
 
     private async void ShowExtension(object sender, RoutedEventArgs e)
@@ -286,11 +309,9 @@ public sealed partial class MainWindow : Window
                 {
                     var progress = new Progress<(string, double)>(p =>
                     {
-                        if (running != job || !bars.TryGetValue(job, out var row)) return;
-                        row.Bar.IsIndeterminate = p.Item2 < 0;
-                        row.Bar.Value = Math.Max(0, p.Item2);
-                        row.Text.Text = p.Item1 + (p.Item2 < 0 ? "" : $"  {p.Item2:0.#}%");
-                        tray.Update(row.Text.Text);
+                        if (running != job || activeRow == null) return;
+                        activeRow.Report(p.Item1, p.Item2);
+                        tray.Update(activeRow.Detail);
                     });
                     if (!job.PendingMp4)
                     {
@@ -327,80 +348,114 @@ public sealed partial class MainWindow : Window
         catch (UnauthorizedAccessException) { Warn("无权清理任务缓存。"); }
     }
 
+    private void LayoutChanged(object sender, SizeChangedEventArgs e)
+    {
+        bool compact = e.NewSize.Width < 640;
+        LibraryView.Padding = compact ? new(12) : new(32, 24, 32, 16);
+        ExtensionLabel.Visibility = ExternalLabel.Visibility =
+            compact ? Visibility.Collapsed : Visibility.Visible;
+        SubmitLabel.Visibility = e.NewSize.Width < 380 ? Visibility.Collapsed : Visibility.Visible;
+        double artWidth = Math.Clamp(Math.Min(e.NewSize.Width - 48, (e.NewSize.Height - 300) * 16 / 9), 0, 360);
+        WelcomeArt.Visibility = artWidth < 180 ? Visibility.Collapsed : Visibility.Visible;
+        WelcomeArt.Width = artWidth;
+        WelcomeArt.Height = artWidth * 9 / 16;
+        Welcome.Visibility = library.Jobs.Count == 0 && e.NewSize.Height >= 320
+            ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private void Render()
     {
-        Location.Text = library.Folder;
-        Items.Children.Clear();
-        bars.Clear();
-        Empty.Visibility = library.Jobs.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        Counts.Text = $"共 {library.Jobs.Count} 项    ·    已完成 {library.Jobs.Count(j => j.Output != null)}";
-        tray.Update(running?.State ?? Counts.Text);
-        foreach (var job in library.Jobs)
+        bool empty = library.Jobs.Count == 0;
+        ShowFolder();
+        LibraryTitle.Visibility = QueueHeader.Visibility = Items.Visibility =
+            empty ? Visibility.Collapsed : Visibility.Visible;
+        Welcome.Visibility = empty && (PageRoot.ActualHeight == 0 || PageRoot.ActualHeight >= 320)
+            ? Visibility.Visible : Visibility.Collapsed;
+        Grid.SetRowSpan(Composer, empty ? 3 : 1);
+        Composer.MaxWidth = empty ? 572 : double.PositiveInfinity;
+        Composer.Padding = empty ? new(0) : new(0, 20, 0, 0);
+        if (activeRow?.Job != running || activeRow?.Output != running?.Output)
+            activeRow = running == null ? null : new(running, true);
+        var rows = library.Jobs
+            .Where(job => Filter.SelectedIndex switch
+            {
+                1 => job.Output == null,
+                2 => job.Output != null,
+                _ => true
+            })
+            .Select(job => job == running ? activeRow! : new DownloadRow(job, false))
+            .ToList();
+        Items.ItemsSource = rows;
+        EmptyFilter.Visibility = !empty && rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        EmptyFilter.Text = Filter.SelectedIndex == 2 ? "还没有已完成的视频" : "没有未完成的任务";
+        Counts.Text = $"共 {library.Jobs.Count} 项  ·  已完成 {library.Jobs.Count(j => j.Output != null)}";
+        tray.Update(activeRow?.Detail ?? Counts.Text);
+    }
+
+    private async void ThumbnailChanged(FrameworkElement sender, DataContextChangedEventArgs args)
+    {
+        var image = (Image)sender;
+        image.Source = null;
+        if (args.NewValue is not DownloadRow row || row.Output is not { } path) return;
+        try
         {
-            var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-            void ActionButton(string text, Action action, bool primary = false)
-            {
-                var button = new Button { Content = text, CornerRadius = new(7) };
-                if (primary) button.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
-                button.Click += (_, _) => action();
-                actions.Children.Add(button);
-            }
-            if (running == job)
-            {
-                ActionButton(job.Output != null ? "取消转码" : job.Plan == null ? "停止" : "暂停", () =>
-                {
-                    if (job.PendingMp4) { job.PendingMp4 = false; Save(); }
-                    cancellation?.Cancel();
-                });
-            }
-            else
-            {
-                if (job.Output != null)
-                {
-                    ActionButton("打开目录", () => Reveal(job.Output), true);
-                    ActionButton("导出", () => ExportVideo(job));
-                    ActionButton("去水印", () => EditWatermark(job));
-                }
-                else if (job.State == "待选轨") ActionButton("选择画质", () => SelectTracks(job), true);
-                else if (job.State is "已暂停" or "失败")
-                {
-                    ActionButton(job.State == "已暂停" ? "继续" : "重试", () => Queue(job), true);
-                    if (job.Plan != null) ActionButton("重选", () => { Clean(job); job.Plan = null; Queue(job); });
-                }
-                ActionButton(job.Output == null ? "取消" : "移除记录", () =>
-                {
-                    Clean(job);
-                    library.Jobs.Remove(job);
-                    Render();
-                    Save();
-                });
-            }
-            var row = new Grid { ColumnSpacing = 16 };
-            row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-            var stack = new StackPanel { Spacing = 6 };
-            stack.Children.Add(new TextBlock { Text = job.Title, FontSize = 16, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
-            var detail = new TextBlock
-            {
-                Text = job.State + "   ·   " + (job.Error ?? job.Output ?? new Uri(job.Request.Source).Host),
-                Foreground = new SolidColorBrush(job.Error == null ? Color.FromArgb(255, 38, 104, 91) : Color.FromArgb(255, 171, 66, 38)),
-                TextWrapping = TextWrapping.Wrap, FontSize = 13
-            };
-            stack.Children.Add(detail);
-            if (job == running)
-            {
-                var bar = new ProgressBar { IsIndeterminate = true };
-                stack.Children.Add(bar);
-                bars[job] = (detail, bar);
-            }
-            Grid.SetColumn(actions, 1);
-            row.Children.Add(stack);
-            row.Children.Add(actions);
-            Items.Children.Add(new Border
-            {
-                Background = new SolidColorBrush(Microsoft.UI.Colors.White),
-                CornerRadius = new(12), Padding = new(20, 16, 20, 16), Child = row
-            });
+            var file = await StorageFile.GetFileFromPathAsync(path);
+            if (closing || image.DataContext != row) return;
+            using var thumbnail = await file.GetThumbnailAsync(ThumbnailMode.VideosView, 224);
+            if (closing || image.DataContext != row || thumbnail?.Type != ThumbnailType.Image) return;
+            var bitmap = new BitmapImage();
+            await bitmap.SetSourceAsync(thumbnail);
+            // Virtualized list items can switch videos during any of these awaits.
+            if (!closing && image.DataContext == row) image.Source = bitmap;
         }
+        catch (Exception) { /* Keep the video icon if the file or its thumbnail is unavailable. */ }
+    }
+
+    private void PrimaryAction(object sender, RoutedEventArgs e)
+    {
+        var job = ((DownloadRow)((Button)sender).DataContext).Job;
+        if (running == job)
+        {
+            if (job.PendingMp4) { job.PendingMp4 = false; Save(); }
+            cancellation?.Cancel();
+        }
+        else if (job.Output != null) Play(job);
+        else if (job.State == "待选轨") SelectTracks(job);
+        else if (job.State is "已暂停" or "失败") Queue(job);
+    }
+
+    private void MoreActions(object sender, RoutedEventArgs e)
+    {
+        var button = (Button)sender;
+        var job = ((DownloadRow)button.DataContext).Job;
+        var menu = new MenuFlyout();
+        void AddItem(string label, Symbol icon, Action action)
+        {
+            var item = new MenuFlyoutItem { Text = label, Icon = new SymbolIcon(icon) };
+            item.Click += (_, _) =>
+            {
+                if (running != job && library.Jobs.Contains(job)) action();
+            };
+            menu.Items.Add(item);
+        }
+        if (job.Output is { } file)
+        {
+            AddItem("打开所在目录", Symbol.Folder, () => Reveal(file));
+            AddItem("导出", Symbol.Save, () => ExportVideo(job));
+            AddItem("去水印", Symbol.Edit, () => EditWatermark(job));
+            menu.Items.Add(new MenuFlyoutSeparator());
+        }
+        else if (job.Plan != null && job.State is "已暂停" or "失败")
+        {
+            AddItem("重选画质", Symbol.Refresh, () => { Clean(job); job.Plan = null; Queue(job); });
+        }
+        AddItem(job.Output == null ? "取消任务" : "移除记录", Symbol.Remove, () =>
+        {
+            Clean(job);
+            library.Jobs.Remove(job);
+            Render();
+            Save();
+        });
+        menu.ShowAt(button);
     }
 }

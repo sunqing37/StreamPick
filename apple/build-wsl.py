@@ -104,7 +104,13 @@ def bundle(name, base):
     (contents/"Info.plist").write_bytes(plistlib.dumps(info))
     for item in config["sources"]:
         if isinstance(item, dict) and item.get("buildPhase") == "resources":
-            shutil.copytree(item["path"], contents/"Resources", dirs_exist_ok=True)
+            source = Path(item["path"])
+            resources = contents if mobile else contents/"Resources"
+            resources.mkdir(parents=True, exist_ok=True)
+            if source.is_dir():
+                shutil.copytree(source, resources, dirs_exist_ok=True)
+            else:
+                shutil.copy2(source, resources/source.name)
     for dep in config.get("dependencies", []):
         if dep["embed"]:
             bundle(dep["target"], contents/"PlugIns")

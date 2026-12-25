@@ -7,8 +7,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.0.2"
-    CURRENT_PROJECT_VERSION: 5
+    MARKETING_VERSION: "0.0.3"
+    CURRENT_PROJECT_VERSION: 6
     CODE_SIGN_STYLE: Automatic
     ENABLE_HARDENED_RUNTIME: YES
     GENERATE_INFOPLIST_FILE: YES
@@ -17,7 +17,13 @@ targets:
   StreamPickMobile:
     type: application
     platform: iOS
-    sources: [Shared, Media, Mobile, UI]
+    sources:
+      - Shared
+      - Media
+      - Mobile
+      - UI
+      - path: ../assets/stream_art.png
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.streampick.mobile
@@ -75,7 +81,13 @@ targets:
   StreamPickMac:
     type: application
     platform: macOS
-    sources: [Shared, Media, Desktop, UI]
+    sources:
+      - Shared
+      - Media
+      - Desktop
+      - UI
+      - path: ../assets/stream_art.png
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.streampick.mac
