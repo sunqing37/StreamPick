@@ -12,6 +12,13 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.text.KeyboardActions
@@ -169,7 +176,7 @@ fun Browser(page: String, setPage: (String) -> Unit, choose: (List<Source>) -> U
     }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(horizontal = 4.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { web.goBack() }, enabled = back) { Icon(Icons.Default.ArrowBack, "后退") }
+            IconButton(onClick = { web.goBack() }, enabled = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "后退") }
             TextField(address, { address = it }, modifier = Modifier.weight(1f),
                 placeholder = { Text("输入网页地址") }, singleLine = true, shape = CircleShape,
                 colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent,
@@ -182,34 +189,52 @@ fun Browser(page: String, setPage: (String) -> Unit, choose: (List<Source>) -> U
             }
         }
         if (progress < 100) LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
-        if (error.isNotEmpty()) Hint(error, Modifier.padding(12.dp))
+        if (error.isNotEmpty()) Text(error, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.bodyMedium)
         Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
             if (page.isNotEmpty()) AndroidView(factory = { web }, modifier = Modifier.fillMaxSize())
-            else Column(Modifier.padding(28.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Icon(Icons.Default.Search, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(40.dp))
-                Heading("从网页发现视频")
-                Hint("打开已授权的网页并播放视频。拾流会在本机检查当前页的视频链接和播放清单。")
-                Hint("浏览器登录信息不会交给下载任务。只有分片或 blob 地址时，请使用来源提供的下载入口。")
+            else Column(Modifier.widthIn(max = 440.dp).verticalScroll(rememberScrollState()).padding(28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                val colors = MaterialTheme.colorScheme
+                Icon(painterResource(R.drawable.ic_browser), null, tint = colors.onSecondaryContainer,
+                    modifier = Modifier.background(colors.secondaryContainer, CircleShape).padding(20.dp).size(36.dp))
+                Spacer(Modifier.height(20.dp))
+                Heading("从网页导入")
+                Spacer(Modifier.height(10.dp))
+                Text("打开已授权的网页并播放视频。开启检测后，拾流会在本机查找当前页的视频链接和播放清单。",
+                    style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
+                    color = colors.onSurfaceVariant)
+                Spacer(Modifier.height(24.dp))
+                HorizontalDivider()
+                Spacer(Modifier.height(16.dp))
+                Hint("下载时不会使用浏览器的登录信息。若网页只提供分片或 blob 地址，请使用原网站的下载入口。")
             }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("检测")
-            Switch(checked = detecting, onCheckedChange = {
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(Modifier.toggleable(value = detecting, role = Role.Switch) {
                 detecting = it
                 epoch.incrementAndGet()
                 found.clear()
                 if (it && page.isNotEmpty()) scan(web)
-            })
+            }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("检测")
+                Spacer(Modifier.width(10.dp))
+                Switch(checked = detecting, onCheckedChange = null)
+            }
             Button(onClick = {
                 scan(web) {
                     if (found.isEmpty()) context.message("未找到可保存的视频，请播放后重试")
                     else choose(found.toList())
                 }
-            }, modifier = Modifier.weight(1f), enabled = detecting && page.isNotEmpty()) {
+            }, modifier = Modifier.weight(1f).heightIn(min = 48.dp), enabled = detecting && page.isNotEmpty()) {
                 Icon(painterResource(R.drawable.ic_download), null)
                 Spacer(Modifier.width(6.dp))
-                Text(if (found.isEmpty()) "重新检测" else "发现 ${found.size} 个视频")
+                Text(when {
+                    page.isEmpty() -> "检测视频"
+                    found.isEmpty() -> "重新检测"
+                    else -> "发现 ${found.size} 个视频"
+                })
             }
         }
     }

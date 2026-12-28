@@ -47,7 +47,7 @@ public sealed partial class DownloadRow : INotifyPropertyChanged
         else Detail = $"{job.State}  ·  {Location}";
     }
 
-    private static string Clock(TimeSpan time) => time.TotalHours >= 1
+    internal static string Clock(TimeSpan time) => time.TotalHours >= 1
         ? $"{(int)time.TotalHours}:{time.Minutes:00}:{time.Seconds:00}" : $"{time.Minutes}:{time.Seconds:00}";
 
     internal void Report(string label, double percent)

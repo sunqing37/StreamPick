@@ -37,7 +37,6 @@ let sending = false;
 function feedback(text = "", error = false) {
   controls.feedback.textContent = text;
   controls.feedback.dataset.error = String(error);
-  controls.feedback.hidden = !text;
 }
 
 function isNewerRelease(tag) {
@@ -139,6 +138,7 @@ function renderCandidates() {
       text.className = "candidate-text";
       const title = document.createElement("bdi");
       title.textContent = entry.title;
+      title.title = entry.title;
       const source = document.createElement("small");
       const host = new URL(entry.url).hostname;
       source.textContent = `${sourceNames[entry.source]} · ${host}`;

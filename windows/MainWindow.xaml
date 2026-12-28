@@ -12,117 +12,200 @@
                 <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
             </Style>
         </Grid.Resources>
-        <Grid x:Name="LibraryView" MaxWidth="1160" Padding="32,24,32,16" Background="Transparent"
-              RowDefinitions="Auto,Auto,Auto,*,Auto" AllowDrop="True" DragOver="DragOverPage" Drop="DropLink">
-            <Grid ColumnSpacing="8" ColumnDefinitions="*,Auto,Auto">
-                <TextBlock x:Name="LibraryTitle" Text="我的下载" Style="{StaticResource TitleTextBlockStyle}"
-                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                <Button Grid.Column="1" Click="ShowExtension" Style="{StaticResource SubtleButtonStyle}"
-                        AutomationProperties.Name="连接浏览器" ToolTipService.ToolTip="连接 Chrome 或 Edge">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <SymbolIcon Symbol="Globe"/>
-                        <TextBlock x:Name="ExtensionLabel" Text="连接浏览器"/>
+        <Grid x:Name="LibraryView" Background="Transparent" ColumnDefinitions="Auto,*"
+              AllowDrop="True" DragOver="DragOverPage" DragLeave="DragLeavePage" Drop="DropLink">
+            <Grid.KeyboardAccelerators>
+                <KeyboardAccelerator Key="L" Modifiers="Control" Invoked="FocusAddress"/>
+            </Grid.KeyboardAccelerators>
+            <Grid x:Name="Sidebar" Width="208" Padding="12,22,12,14" RowDefinitions="Auto,*,Auto,Auto">
+                <StackPanel Orientation="Horizontal" Spacing="12" Margin="10,0,0,26">
+                    <Image Source="ms-appx:///assets/mark.png" Width="40" Height="40" AutomationProperties.AccessibilityView="Raw"/>
+                    <StackPanel>
+                        <TextBlock Text="拾流" Style="{StaticResource SubtitleTextBlockStyle}"/>
+                        <TextBlock Text="StreamPick" Style="{StaticResource SecondaryText}"/>
+                    </StackPanel>
+                </StackPanel>
+                <ListView x:Name="Filter" Grid.Row="1" SelectedIndex="0" SelectionMode="Single"
+                          AutomationProperties.Name="下载分类" VerticalAlignment="Top">
+                    <ListView.ItemContainerStyle>
+                        <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                            <Setter Property="MinHeight" Value="42"/>
+                            <Setter Property="Margin" Value="0,0,0,4"/>
+                            <Setter Property="Padding" Value="14,0"/>
+                        </Style>
+                    </ListView.ItemContainerStyle>
+                    <ListViewItem AutomationProperties.Name="全部下载">
+                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                            <FontIcon Glyph="&#xE896;" FontSize="17"/>
+                            <TextBlock Grid.Column="1" Text="全部下载"/>
+                            <TextBlock Grid.Column="2" x:Name="TotalCount" Style="{StaticResource SecondaryText}" VerticalAlignment="Center"/>
+                        </Grid>
+                    </ListViewItem>
+                    <ListViewItem AutomationProperties.Name="未完成">
+                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                            <FontIcon Glyph="&#xE917;" FontSize="17"/>
+                            <TextBlock Grid.Column="1" Text="未完成"/>
+                            <TextBlock Grid.Column="2" x:Name="PendingCount" Style="{StaticResource SecondaryText}" VerticalAlignment="Center"/>
+                        </Grid>
+                    </ListViewItem>
+                    <ListViewItem AutomationProperties.Name="已完成">
+                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                            <FontIcon Glyph="&#xE930;" FontSize="17"/>
+                            <TextBlock Grid.Column="1" Text="已完成"/>
+                            <TextBlock Grid.Column="2" x:Name="FinishedCount" Style="{StaticResource SecondaryText}" VerticalAlignment="Center"/>
+                        </Grid>
+                    </ListViewItem>
+                </ListView>
+                <Button Grid.Row="2" Click="ShowExtension" Style="{StaticResource SubtleButtonStyle}"
+                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="14,10">
+                    <StackPanel Orientation="Horizontal" Spacing="12">
+                        <FontIcon Glyph="&#xE774;" FontSize="17"/>
+                        <TextBlock Text="连接浏览器"/>
                     </StackPanel>
                 </Button>
-                <Button Grid.Column="2" Click="ShowSettings" Style="{StaticResource SubtleButtonStyle}"
-                        AutomationProperties.Name="设置" ToolTipService.ToolTip="设置">
-                    <SymbolIcon Symbol="Setting"/>
+                <Button Grid.Row="3" Click="ShowSettings" Style="{StaticResource SubtleButtonStyle}"
+                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="14,10">
+                    <StackPanel Orientation="Horizontal" Spacing="12">
+                        <FontIcon Glyph="&#xE713;" FontSize="17"/>
+                        <TextBlock Text="设置"/>
+                    </StackPanel>
                 </Button>
             </Grid>
 
-            <StackPanel x:Name="Composer" Grid.Row="1" VerticalAlignment="Center" Padding="0,20,0,0" Spacing="12">
-                <StackPanel x:Name="Welcome" Spacing="8" Margin="0,0,0,14">
-                    <Border x:Name="WelcomeArt" Width="360" Height="202" CornerRadius="14"
-                            HorizontalAlignment="Center" Margin="0,0,0,14" AutomationProperties.AccessibilityView="Raw">
-                        <Border.Background>
-                            <ImageBrush ImageSource="ms-appx:///assets/stream_art.png" Stretch="UniformToFill"/>
-                        </Border.Background>
-                    </Border>
-                    <TextBlock Text="添加视频" Style="{StaticResource TitleTextBlockStyle}" TextAlignment="Center"/>
-                    <TextBlock Text="粘贴或拖入链接，选择画质后即可下载" TextAlignment="Center" TextWrapping="Wrap"
-                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                </StackPanel>
-                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-                    <TextBox x:Name="Address" PlaceholderText="网页或视频链接" KeyDown="AddressKey"
-                             MinHeight="40" Padding="12,8" VerticalContentAlignment="Center"
-                             AutomationProperties.Name="视频链接" MaxLength="16384"/>
-                    <Button Grid.Column="1" Click="Paste" MinHeight="40" MinWidth="42"
-                            AutomationProperties.Name="粘贴" ToolTipService.ToolTip="粘贴">
-                        <SymbolIcon Symbol="Paste"/>
-                    </Button>
-                    <Button Grid.Column="2" Click="Submit" Style="{StaticResource AccentButtonStyle}" MinHeight="40"
-                            AutomationProperties.Name="解析链接" ToolTipService.ToolTip="解析链接 (Enter)">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <TextBlock x:Name="SubmitLabel" Text="解析链接"/>
-                            <FontIcon Glyph="&#xE72A;" FontSize="16"/>
+            <Grid Grid.Column="1" x:Name="Workspace" Background="{ThemeResource LayerFillColorDefaultBrush}"
+                  BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1,1,0,0" CornerRadius="8,0,0,0">
+                <Grid x:Name="ContentArea" Padding="32,28,32,16" MaxWidth="1120" RowDefinitions="Auto,Auto,*,Auto">
+                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6" Margin="0,0,0,18">
+                        <TextBlock x:Name="LibraryTitle" Style="{StaticResource TitleTextBlockStyle}"
+                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                        <ComboBox x:Name="CompactFilter" SelectedIndex="0" Visibility="Collapsed" AutomationProperties.Name="下载分类">
+                            <ComboBoxItem Content="全部下载"/>
+                            <ComboBoxItem Content="未完成"/>
+                            <ComboBoxItem Content="已完成"/>
+                        </ComboBox>
+                        <StackPanel x:Name="CompactActions" Grid.Column="1" Orientation="Horizontal" Visibility="Collapsed">
+                            <Button Click="ShowExtension" Style="{StaticResource SubtleButtonStyle}"
+                                    AutomationProperties.Name="连接浏览器" ToolTipService.ToolTip="连接浏览器">
+                                <FontIcon Glyph="&#xE774;" FontSize="16"/>
+                            </Button>
+                            <Button Click="ShowSettings" Style="{StaticResource SubtleButtonStyle}"
+                                    AutomationProperties.Name="设置" ToolTipService.ToolTip="设置">
+                                <FontIcon Glyph="&#xE713;" FontSize="16"/>
+                            </Button>
                         </StackPanel>
-                    </Button>
-                </Grid>
-                <InfoBar Severity="Warning" x:Name="Notice"/>
-            </StackPanel>
-
-            <Grid x:Name="QueueHeader" Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="0,12,0,12">
-                <TextBlock x:Name="Counts" Style="{StaticResource SecondaryText}" VerticalAlignment="Center"/>
-                <ComboBox x:Name="Filter" Grid.Column="1" AutomationProperties.Name="筛选任务" SelectedIndex="0">
-                    <ComboBoxItem Content="全部任务"/>
-                    <ComboBoxItem Content="未完成"/>
-                    <ComboBoxItem Content="已完成"/>
-                </ComboBox>
-            </Grid>
-            <ListView x:Name="Items" Grid.Row="3" SelectionMode="None" AutomationProperties.Name="下载队列">
-                <ListView.ItemContainerStyle>
-                    <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
-                        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-                        <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}"/>
-                        <Setter Property="CornerRadius" Value="8"/>
-                        <Setter Property="Margin" Value="0,0,0,6"/>
-                        <Setter Property="Padding" Value="12"/>
-                    </Style>
-                </ListView.ItemContainerStyle>
-                <ListView.ItemTemplate>
-                    <DataTemplate>
-                        <Grid ColumnSpacing="12">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" MinWidth="42" MaxWidth="112"/>
-                                <ColumnDefinition Width="4*"/>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <Grid Height="64" CornerRadius="5" Background="{ThemeResource ControlAltFillColorSecondaryBrush}">
-                                <SymbolIcon Symbol="{Binding Icon}" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
-                                <Image Stretch="UniformToFill" DataContextChanged="ThumbnailChanged" AutomationProperties.AccessibilityView="Raw"/>
-                            </Grid>
-                            <StackPanel Grid.Column="1" Spacing="5" VerticalAlignment="Center">
-                                <TextBlock Text="{Binding Title}" Style="{StaticResource BodyStrongTextBlockStyle}"
-                                           TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Title}"/>
-                                <TextBlock Text="{Binding Detail, Mode=OneWay}" Style="{StaticResource SecondaryText}"
-                                           ToolTipService.ToolTip="{Binding Location}"/>
-                                <TextBlock Text="{Binding Error}" TextWrapping="Wrap" Visibility="{Binding ErrorVisibility}"
-                                           Foreground="{ThemeResource SystemFillColorCriticalBrush}"/>
-                                <ProgressBar Visibility="{Binding ProgressVisibility}" Value="{Binding Percent, Mode=OneWay}"
-                                             IsIndeterminate="{Binding Busy, Mode=OneWay}"/>
+                        <Button x:Name="OpenFolder" Grid.Column="2" Click="OpenDownloads" Style="{StaticResource SubtleButtonStyle}"
+                                AutomationProperties.Name="打开保存目录" ToolTipService.ToolTip="打开保存目录">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE838;" FontSize="16"/>
+                                <TextBlock x:Name="OpenLabel" Text="打开目录"/>
                             </StackPanel>
-                            <Button Grid.Column="2" Click="PrimaryAction" Visibility="{Binding ActionVisibility}"
-                                    Content="{Binding ActionLabel}" AutomationProperties.Name="{Binding ActionName}"/>
-                            <Button Grid.Column="3" Style="{StaticResource SubtleButtonStyle}" Click="MoreActions"
-                                    AutomationProperties.Name="更多操作" ToolTipService.ToolTip="更多操作"
-                                    Visibility="{Binding MenuVisibility}">
-                                <SymbolIcon Symbol="More"/>
+                        </Button>
+                    </Grid>
+                    <StackPanel Grid.Row="1" Spacing="8" Margin="0,0,0,16">
+                        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                            <TextBox x:Name="Address" PlaceholderText="粘贴网页或视频链接" KeyDown="AddressKey"
+                                     MinHeight="42" Padding="12,9" VerticalContentAlignment="Center"
+                                     AutomationProperties.Name="视频链接" MaxLength="16384" ToolTipService.ToolTip="输入链接 (Ctrl+L)"/>
+                            <Button Grid.Column="1" Click="Paste" MinHeight="42" MinWidth="42"
+                                    AutomationProperties.Name="粘贴" ToolTipService.ToolTip="从剪贴板粘贴">
+                                <FontIcon Glyph="&#xE77F;" FontSize="17"/>
+                            </Button>
+                            <Button Grid.Column="2" Click="Submit" Style="{StaticResource AccentButtonStyle}" MinHeight="42"
+                                    Padding="16,0" AutomationProperties.Name="解析链接" ToolTipService.ToolTip="解析链接 (Enter)">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <TextBlock x:Name="SubmitLabel" Text="解析链接"/>
+                                    <FontIcon Glyph="&#xE72A;" FontSize="16"/>
+                                </StackPanel>
                             </Button>
                         </Grid>
-                    </DataTemplate>
-                </ListView.ItemTemplate>
-            </ListView>
-            <TextBlock x:Name="EmptyFilter" Grid.Row="3" Style="{StaticResource BodyStrongTextBlockStyle}"
-                       VerticalAlignment="Center" TextAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-            <Button x:Name="FolderButton" Grid.Row="4" Margin="0,12,0,0" Click="ChooseFolder" Style="{StaticResource SubtleButtonStyle}"
-                    AutomationProperties.Name="更改保存目录">
-                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-                    <FontIcon Glyph="&#xE8B7;" FontSize="16"/>
-                    <TextBlock Grid.Column="1" x:Name="Location" Style="{StaticResource SecondaryText}" VerticalAlignment="Center"/>
-                    <FontIcon Grid.Column="2" Glyph="&#xE70F;" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        <InfoBar Severity="Warning" x:Name="Notice"/>
+                    </StackPanel>
+                    <Grid x:Name="Welcome" Grid.Row="2" CornerRadius="8">
+                        <Grid.Background>
+                            <ImageBrush ImageSource="ms-appx:///assets/stream_art.png" Stretch="UniformToFill" AlignmentX="Right"/>
+                        </Grid.Background>
+                        <Border>
+                            <Border.Background>
+                                <LinearGradientBrush StartPoint="0,0.25" EndPoint="0,1">
+                                    <GradientStop Offset="0" Color="#0005161A"/>
+                                    <GradientStop Offset="1" Color="#CC04191E"/>
+                                </LinearGradientBrush>
+                            </Border.Background>
+                        </Border>
+                        <StackPanel x:Name="DropHint" Spacing="6" Margin="28" VerticalAlignment="Bottom" RequestedTheme="Dark">
+                            <TextBlock Text="拖入链接，添加视频" Foreground="White" Style="{StaticResource SubtitleTextBlockStyle}" TextWrapping="Wrap"/>
+                            <TextBlock Text="解析后可选择画质和音轨" Foreground="White" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </Grid>
+                    <ListView x:Name="Items" Grid.Row="2" SelectionMode="None" AutomationProperties.Name="下载队列">
+                        <ListView.ItemContainerStyle>
+                            <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}"/>
+                                <Setter Property="CornerRadius" Value="8"/>
+                                <Setter Property="Margin" Value="0,0,0,4"/>
+                                <Setter Property="Padding" Value="12,10"/>
+                            </Style>
+                        </ListView.ItemContainerStyle>
+                        <ListView.ItemTemplate>
+                            <DataTemplate>
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" MinWidth="28" MaxWidth="112"/>
+                                        <ColumnDefinition Width="4*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Grid Height="62" CornerRadius="5" Background="{ThemeResource ControlAltFillColorSecondaryBrush}">
+                                        <SymbolIcon Symbol="{Binding Icon}" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
+                                        <Image Stretch="UniformToFill" DataContextChanged="ThumbnailChanged" AutomationProperties.AccessibilityView="Raw"/>
+                                    </Grid>
+                                    <StackPanel Grid.Column="1" Spacing="6" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Title}" Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                   TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Title}"/>
+                                        <TextBlock Text="{Binding Detail, Mode=OneWay}" Style="{StaticResource SecondaryText}"
+                                                   ToolTipService.ToolTip="{Binding Location}"/>
+                                        <TextBlock Text="{Binding Error}" TextWrapping="Wrap" Visibility="{Binding ErrorVisibility}"
+                                                   Foreground="{ThemeResource SystemFillColorCriticalBrush}"/>
+                                        <ProgressBar Visibility="{Binding ProgressVisibility}" Value="{Binding Percent, Mode=OneWay}"
+                                                     IsIndeterminate="{Binding Busy, Mode=OneWay}"/>
+                                    </StackPanel>
+                                    <Button Grid.Column="2" Click="PrimaryAction" Visibility="{Binding ActionVisibility}"
+                                            Content="{Binding ActionLabel}" AutomationProperties.Name="{Binding ActionName}"/>
+                                    <Button Grid.Column="3" Style="{StaticResource SubtleButtonStyle}" Click="MoreActions"
+                                            AutomationProperties.Name="更多操作" ToolTipService.ToolTip="更多操作"
+                                            Visibility="{Binding MenuVisibility}">
+                                        <SymbolIcon Symbol="More"/>
+                                    </Button>
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                    <StackPanel x:Name="EmptyFilter" Grid.Row="2" Spacing="14" VerticalAlignment="Center" HorizontalAlignment="Center">
+                        <FontIcon Glyph="&#xE8B2;" FontSize="34" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        <TextBlock x:Name="EmptyText" Style="{StaticResource BodyStrongTextBlockStyle}" TextAlignment="Center"/>
+                        <Button Click="ShowAll" Content="查看全部下载" HorizontalAlignment="Center"/>
+                    </StackPanel>
+                    <Button x:Name="FolderButton" Grid.Row="3" Margin="0,10,0,0" Click="ChooseFolder"
+                            Style="{StaticResource SubtleButtonStyle}" AutomationProperties.Name="更改保存目录">
+                        <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="8">
+                            <FontIcon Glyph="&#xE8B7;" FontSize="15" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                            <TextBlock Grid.Column="1" Text="保存到" Style="{StaticResource SecondaryText}" VerticalAlignment="Center"/>
+                            <TextBlock Grid.Column="2" x:Name="Location" Style="{StaticResource SecondaryText}" VerticalAlignment="Center"/>
+                            <FontIcon Grid.Column="3" Glyph="&#xE70F;" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        </Grid>
+                    </Button>
                 </Grid>
-            </Button>
+            </Grid>
+            <Border x:Name="DropTarget" Grid.ColumnSpan="2" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+                    BorderBrush="{ThemeResource AccentFillColorDefaultBrush}" BorderThickness="2" CornerRadius="8"
+                    Margin="10" IsHitTestVisible="False" Visibility="Collapsed">
+                <StackPanel VerticalAlignment="Center" Spacing="16">
+                    <FontIcon Glyph="&#xE896;" FontSize="36" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
+                    <TextBlock Text="松开以解析链接" Style="{StaticResource SubtitleTextBlockStyle}" TextAlignment="Center"/>
+                </StackPanel>
+            </Border>
         </Grid>
 
         <Grid x:Name="PlaybackView" RowDefinitions="Auto,Auto,*" Visibility="Collapsed" Background="Black"

@@ -46,6 +46,7 @@ private struct MobileHome: View {
     @State private var retrying: UUID?
     @State private var section = SectionID.downloads
     @State private var query = ""
+    @Environment(\.dynamicTypeSize) private var typeSize
     private var welcome: Bool { center.incoming.isEmpty && center.transfers.isEmpty && !center.restoring }
 
     private enum SectionID { case downloads, library }
@@ -58,14 +59,13 @@ private struct MobileHome: View {
                 Group {
                     if welcome {
                         VideoImport(text: $draft, submit: inspect)
-                            .navigationTitle("拾流")
-                            .navigationBarTitleDisplayMode(.inline)
-                            .toolbar(.hidden, for: .tabBar)
                             .refreshable { center.receiveShares() }
                     } else {
-                        downloads.navigationTitle("下载")
+                        downloads
                     }
-                }.toolbar { settings }
+                }
+                .navigationTitle("下载")
+                .toolbar { settings }
             }
             .tabItem { Label("下载", systemImage: "arrow.down.circle") }
             .badge(pending.count + center.incoming.count)
@@ -79,14 +79,13 @@ private struct MobileHome: View {
             .tabItem { Label("资料库", systemImage: "play.rectangle.on.rectangle") }
             .tag(SectionID.library)
         }
-        .onChange(of: welcome) { _, empty in
-            if empty { section = .downloads }
-        }
         .onChange(of: center.incoming.count) { old, new in
             if new > old { section = .downloads }
         }
         .sheet(item: $selection) { request in
-            ChoiceSheet(center: center, request: request) { draft = "" }
+            ChoiceSheet(center: center, request: request) {
+                if !center.incoming.contains(where: { $0.id == request.id }) { draft = "" }
+            }
                 .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
         }
         .sheet(item: $export, onDismiss: {
@@ -124,7 +123,18 @@ private struct MobileHome: View {
                 Section("来自分享") {
                     ForEach(center.incoming) { request in
                         Button { selection = request } label: {
-                            Label(URL(string: request.source)?.host ?? "分享链接", systemImage: "safari")
+                            HStack(spacing: 12) {
+                                Image(systemName: "square.and.arrow.down").font(.title2)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(request.title.isEmpty ? "分享链接" : request.title)
+                                        .foregroundStyle(.primary).lineLimit(2)
+                                    Text(URL(string: request.source)?.host ?? "查看来源")
+                                        .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                            }.frame(minHeight: 44).contentShape(Rectangle())
                         }
                         .swipeActions {
                             Button("移除", role: .destructive) { center.dismissShare(request.id) }
@@ -136,8 +146,13 @@ private struct MobileHome: View {
                 ProgressView("正在核对系统下载任务")
             } else {
                 if !pending.isEmpty {
-                    Section("下载队列") {
-                        ForEach(pending) { item in transferRow(item) }
+                    let attention = pending.filter { $0.stage == .failed }
+                    let queue = pending.filter { $0.stage != .failed }
+                    if !attention.isEmpty {
+                        Section("需要处理") { ForEach(attention) { item in transferRow(item) } }
+                    }
+                    if !queue.isEmpty {
+                        Section("下载队列") { ForEach(queue) { item in transferRow(item) } }
                     }
                 }
                 if !saved.isEmpty {
@@ -155,7 +170,7 @@ private struct MobileHome: View {
     private var library: some View {
         let results = saved.filter { query.isEmpty || $0.choice.title.localizedCaseInsensitiveContains(query) }
         return ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 152, maximum: 300), spacing: 14)],
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 280 : 148), spacing: 14)],
                       alignment: .leading, spacing: 20) {
                 ForEach(results) { item in
                     VStack(alignment: .leading, spacing: 0) {
@@ -164,8 +179,8 @@ private struct MobileHome: View {
                         }.buttonStyle(.plain).accessibilityHint(item.choice.title)
                         HStack(spacing: 4) {
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(item.choice.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                                Text(item.choice.kind == .offline ? "HLS 离线包" : item.choice.suffix.uppercased())
+                                Text(item.choice.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                                Text(metadata(item))
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer(minLength: 0)
@@ -210,16 +225,23 @@ private struct MobileHome: View {
                           offlinePackage: item.choice.kind == .offline)
     }
 
+    private func metadata(_ item: MobileTransfer) -> String {
+        let format = item.choice.kind == .offline ? "HLS 离线包" : item.choice.suffix.uppercased()
+        return [format, item.message].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
     private func videoRow(_ item: MobileTransfer) -> some View {
-        HStack(spacing: 10) {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 12))
+        return HStack(spacing: 10) {
             Button { startPlayback(item) } label: {
-                HStack(spacing: 12) {
+                layout {
                     VideoCover(id: item.id, url: item.mp4Copy ?? item.file, compact: true)
                         .frame(width: 106)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(item.choice.title).font(.headline).lineLimit(2)
-                        Text((item.choice.kind == .offline ? "HLS 离线包" : item.choice.suffix.uppercased())
-                             + " · " + item.message)
+                        Text(metadata(item))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
@@ -261,41 +283,72 @@ private struct MobileHome: View {
     }
 
     private func transferRow(_ item: MobileTransfer) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(item.choice.title).font(.headline).lineLimit(2)
-            HStack {
-                Text(item.stage.rawValue)
-                if let progress = item.progress, item.stage == .active || item.stage == .paused {
-                    Text(progress, format: .percent.precision(.fractionLength(0))).monospacedDigit()
+        let failed = item.stage == .failed
+        let active = item.stage == .active
+        let paused = item.stage == .paused
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 8))
+        return VStack(alignment: .leading, spacing: 8) {
+            layout {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(item.choice.title).font(.headline).lineLimit(2)
+                    if failed {
+                        Label("下载失败", systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.red).font(.subheadline)
+                    } else {
+                        HStack {
+                            Text(item.stage.rawValue)
+                            if let progress = item.progress, active || paused {
+                                Text(progress, format: .percent.precision(.fractionLength(0))).monospacedDigit()
+                            }
+                        }.font(.subheadline).foregroundStyle(.secondary)
+                    }
                 }
-                Spacer()
-                switch item.stage {
-                case .active, .paused:
-                    Button(item.stage == .active ? "暂停" : "继续") { center.pause(item.id) }
-                case .failed:
-                    Button("重试") {
-                        retrying = item.id
-                        Task {
-                            defer { retrying = nil }
-                            do {
-                                let choice = try await MediaProbe.retryChoice(item.choice)
-                                try center.start(choice, replacing: item.id)
-                            } catch { center.notice = (error as? Problem)?.text ?? "重试失败，请重新获取链接。" }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 0) {
+                    if active || paused {
+                        Button { center.pause(item.id) } label: {
+                            Label(active ? "暂停" : "继续", systemImage: active ? "pause.circle" : "play.circle")
+                                .labelStyle(.iconOnly).font(.title2).frame(minWidth: 44, minHeight: 44)
                         }
-                    }.disabled(retrying != nil)
-                default: ProgressView().controlSize(.small)
-                }
-                Button(item.stage == .failed ? "移除" : "取消", role: .destructive) {
-                    center.remove(item.id)
-                }.disabled(retrying == item.id)
-            }.buttonStyle(.borderless).font(.subheadline)
-            if item.stage == .active || item.stage == .paused {
+                    } else if failed && retrying != item.id {
+                        Button("重试") { retry(item) }
+                            .frame(minWidth: 44, minHeight: 44)
+                            .disabled(retrying != nil)
+                    } else {
+                        ProgressView().controlSize(.small).frame(minWidth: 44, minHeight: 44)
+                    }
+                    Menu {
+                        Button(failed ? "移除记录" : "取消下载", systemImage: "trash", role: .destructive) {
+                            center.remove(item.id)
+                        }
+                    } label: {
+                        Label("更多操作", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+                            .font(.title3).frame(minWidth: 44, minHeight: 44)
+                    }.disabled(retrying == item.id)
+                }.buttonStyle(.borderless)
+            }
+            if active || paused {
                 ProgressView(value: item.progress)
+                    .progressViewStyle(.linear)
+                    .tint(paused ? Color.secondary : Color.accentColor)
             }
             if !item.message.isEmpty {
                 Text(item.message).font(.footnote).foregroundStyle(.secondary)
             }
         }.padding(.vertical, 6)
+    }
+
+    private func retry(_ item: MobileTransfer) {
+        retrying = item.id
+        Task {
+            defer { retrying = nil }
+            do {
+                let choice = try await MediaProbe.retryChoice(item.choice)
+                try center.start(choice, replacing: item.id)
+            } catch { center.notice = (error as? Problem)?.text ?? "重试失败，请重新获取链接。" }
+        }
     }
 }
 
@@ -315,25 +368,39 @@ private struct ChoiceSheet: View {
             List {
                 if busy {
                     ProgressView("正在检查来源…")
+                        .frame(maxWidth: .infinity).padding(.vertical, 24)
+                        .listRowBackground(Color.clear)
                 } else {
                     if let message {
-                        Text(message).foregroundStyle(.secondary)
-                        Button("重新检查来源") { inspect(nil) }
+                        Label(message, systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.secondary)
+                        Button("重新检查来源", systemImage: "arrow.clockwise") { inspect(nil) }
                     }
-                    ForEach(choices) { item in
-                        Button {
-                            if item.kind == .candidate { inspect(item) } else { save(item) }
-                        } label: {
-                            VStack(alignment: .leading, spacing: 7) {
-                                Text(item.title).font(.headline).foregroundStyle(.primary).lineLimit(2)
-                                Text(item.summary).font(.footnote).foregroundStyle(.secondary)
-                                Label(item.kind.rawValue, systemImage: item.kind == .candidate ? "chevron.right" : "arrow.down.circle")
-                            }.padding(.vertical, 6)
+                    if !choices.isEmpty {
+                        Section {
+                            ForEach(choices) { item in
+                                Button {
+                                    if item.kind == .candidate { inspect(item) } else { save(item) }
+                                } label: {
+                                    HStack(spacing: 14) {
+                                        VStack(alignment: .leading, spacing: 6) {
+                                            Text(item.title).font(.headline).foregroundStyle(.primary).lineLimit(2)
+                                            Text(item.summary).font(.subheadline).foregroundStyle(.secondary)
+                                            Text(item.kind.rawValue).font(.subheadline.weight(.medium))
+                                        }
+                                        Spacer(minLength: 0)
+                                        Image(systemName: item.kind == .candidate ? "chevron.right" : "arrow.down.circle")
+                                            .font(.title2).accessibilityHidden(true)
+                                    }.padding(.vertical, 6).contentShape(Rectangle())
+                                }
+                            }
+                        } header: {
+                            Text(URL(string: request.source)?.host ?? "视频来源").textCase(nil)
+                        } footer: {
+                            if choices.contains(where: { $0.kind == .offline }) {
+                                Text("HLS 离线包仅限在拾流内播放，不能导出为 MP4。")
+                            }
                         }
-                    }
-                    if choices.contains(where: { $0.kind == .offline }) {
-                        Text("HLS 使用系统离线包，仅限应用内播放，不能导出为 MP4。")
-                            .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
             }
@@ -380,8 +447,8 @@ private struct ChoiceSheet: View {
                 try await MediaProbe.verifySelected(item)
                 try Task.checkCancellation()
                 try center.start(item)
-                center.dismissShare(request.id)
                 onStart()
+                center.dismissShare(request.id)
                 dismiss()
             } catch {
                 if Task.isCancelled { return }

@@ -1,18 +1,34 @@
 <!doctype html>
 <html lang="zh-CN">
-<meta charset="utf-8">
-<style>
-  :root { color-scheme: light dark; font: menu; }
-  body { width: 290px; margin: 16px; }
-  h2 { margin: 0; }
-  button { display: block; width: 100%; border: 0; border-radius: 10px;
-    padding: 10px; background: #086b62; color: white; margin: 8px 0;
-    cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  button:disabled { opacity: .6; }
-</style>
-<h2>拾流</h2>
-<p id="status" role="status">正在读取当前页面…</p>
-<div id="items"></div>
-<p>请在拾流 Mac 应用的「设置」中检查更新或提交意见反馈。</p>
-<script src="popup.js"></script>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>拾流</title>
+  <link rel="stylesheet" href="popup.css">
+  <script src="popup.js" defer></script>
+</head>
+<body>
+  <header>
+    <h1>发送到拾流</h1>
+  </header>
+  <main>
+    <section id="page" aria-label="当前网页" hidden>
+      <div class="page-details">
+        <p id="page-site" class="site"></p>
+        <h2 id="page-title" class="page-title"></h2>
+      </div>
+      <div id="page-action"></div>
+    </section>
+
+    <section class="media" aria-labelledby="media-title">
+      <h2 id="media-title">页面中的媒体</h2>
+      <p id="status" class="scan-status" role="status">正在读取当前页面…</p>
+      <ul id="items" hidden></ul>
+    </section>
+  </main>
+  <footer>
+    <p id="feedback" role="status"></p>
+    <p>在拾流 Mac 应用的「设置」中检查更新或提交意见反馈。</p>
+  </footer>
+</body>
 </html>

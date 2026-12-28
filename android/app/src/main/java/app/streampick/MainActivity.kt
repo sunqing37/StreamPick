@@ -16,18 +16,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
@@ -63,19 +60,23 @@ private fun appColors(): ColorScheme {
             primary = Color(0xFF6EDBC6), onPrimary = Color(0xFF00382E),
             primaryContainer = Color(0xFF143B35), onPrimaryContainer = Color(0xFFB2F3E4),
             secondaryContainer = Color(0xFF18443E), onSecondaryContainer = Color(0xFF9CE9D9),
-            surface = Color(0xFF101516), background = Color(0xFF101516),
-            surfaceContainer = Color(0xFF1C2324), surfaceContainerLowest = Color(0xFF202829),
+            surface = Color(0xFF0F1716), background = Color(0xFF0F1716),
+            surfaceContainer = Color(0xFF1B2523), surfaceContainerLowest = Color(0xFF0C1312),
+            surfaceContainerHigh = Color(0xFF25312F), surfaceContainerHighest = Color(0xFF303C39),
+            outlineVariant = Color(0xFF3E4D49),
             onSurface = Color(0xFFEEF4F3), onSurfaceVariant = Color(0xFFA7B9B7)
         )
     } else {
         val base = if (Build.VERSION.SDK_INT >= 31) dynamicLightColorScheme(context) else lightColorScheme()
         base.copy(
-            primary = Color(0xFF007A6B), onPrimary = Color.White,
+            primary = Color(0xFF006B5D), onPrimary = Color.White,
             primaryContainer = Color(0xFFDFF6EE), onPrimaryContainer = Color(0xFF004238),
             secondaryContainer = Color(0xFFD5F3EA), onSecondaryContainer = Color(0xFF006457),
-            surface = Color(0xFFFAFBFC), background = Color(0xFFFAFBFC),
-            surfaceContainer = Color(0xFFF0F3F5), surfaceContainerLowest = Color.White,
-            onSurface = Color(0xFF17252C), onSurfaceVariant = Color(0xFF637178)
+            surface = Color(0xFFFAFCFA), background = Color(0xFFFAFCFA),
+            surfaceContainer = Color(0xFFEDF3F0), surfaceContainerLowest = Color.White,
+            surfaceContainerHigh = Color(0xFFE7EFEB), surfaceContainerHighest = Color(0xFFE0EAE6),
+            outlineVariant = Color(0xFFC9D5D0),
+            onSurface = Color(0xFF17252C), onSurfaceVariant = Color(0xFF4B5F5A)
         )
     }
 }
@@ -178,20 +179,20 @@ private fun App(incoming: Intent?) {
         Scaffold(
             modifier = Modifier.imePadding(),
             bottomBar = {
-                if (!wide && tab != 3) NavigationBar(containerColor = colors.surfaceContainerLowest,
+                if (!wide && tab != 3) NavigationBar(containerColor = colors.surfaceContainer,
                     tonalElevation = 0.dp) { destinations(this) }
             }
         ) { padding ->
             Row(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
-                if (wide && tab != 3) NavigationRail {
+                if (wide && tab != 3) NavigationRail(containerColor = colors.surfaceContainer) {
                     Spacer(Modifier.height(12.dp))
                     destinations(null)
                 }
                 Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
                     when (tab) {
-                        0 -> Home(text, { text = it }, busy, entries, ::inspect, { go(2) }, { go(3) }, ::play)
+                        0 -> Home(text, { text = it }, busy, entries, ::inspect, { go(1) }, { go(2) }, { go(3) }, ::play)
                         1 -> Browser(page, { page = it }, { shelf = it })
-                        2 -> DownloadList(entries, library, ::play, ::inspect)
+                        2 -> DownloadList(entries, library, ::play, ::inspect) { go(0) }
                         3 -> SettingsPage(library) { go(0) }
                     }
                 }
@@ -225,10 +226,10 @@ fun Hint(text: String, modifier: Modifier = Modifier) {
 @Composable
 fun SourceRow(source: Source, detail: String, modifier: Modifier = Modifier) {
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Surface(Modifier.size(48.dp), shape = MaterialTheme.shapes.medium,
+        Surface(Modifier.defaultMinSize(52.dp, 48.dp), shape = MaterialTheme.shapes.medium,
             color = MaterialTheme.colorScheme.secondaryContainer) {
             Box(contentAlignment = Alignment.Center) {
-                Text(source.kind, style = MaterialTheme.typography.labelMedium)
+                Text(source.kind, Modifier.padding(6.dp), style = MaterialTheme.typography.labelLarge)
             }
         }
         Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
@@ -242,7 +243,9 @@ fun SourceRow(source: Source, detail: String, modifier: Modifier = Modifier) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PageBar(title: String, actions: @Composable RowScope.() -> Unit = {}) {
-    TopAppBar(title = { Text(title) }, actions = actions, windowInsets = WindowInsets(0))
+    TopAppBar(title = {
+        Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+    }, actions = actions, windowInsets = WindowInsets(0))
 }
 
 @Composable
@@ -306,41 +309,62 @@ private fun SectionTitle(text: String) {
 @Composable
 private fun Home(
     text: String, onText: (String) -> Unit, busy: Boolean, entries: List<Entry>,
-    inspect: (String) -> Unit, openDownloads: () -> Unit, settings: () -> Unit, play: (Entry) -> Unit
+    inspect: (String) -> Unit, browse: () -> Unit, openDownloads: () -> Unit, settings: () -> Unit, play: (Entry) -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
-    val empty = entries.isEmpty()
-    val background = Brush.verticalGradient(listOf(colors.primaryContainer.copy(alpha = .55f), colors.background,
-        colors.background))
-    Column(Modifier.fillMaxSize().background(background), horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+    Column(Modifier.widthIn(max = if (entries.isEmpty()) 1100.dp else 720.dp).fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Image(painterResource(R.drawable.brand), null, Modifier.size(32.dp))
             Text("拾流", Modifier.weight(1f).padding(start = 10.dp), style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold)
             IconButton(onClick = settings) { Icon(Icons.Default.Settings, "设置", tint = colors.onSurfaceVariant) }
         }
-        if (empty) {
-            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                val compact = maxHeight < 390.dp
-                Column(Modifier.widthIn(max = 516.dp).fillMaxWidth().verticalScroll(rememberScrollState())
-                    .padding(horizontal = 22.dp, vertical = 12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally) {
-                    if (!compact) {
-                        StreamArt(Modifier.widthIn(max = 360.dp).fillMaxWidth())
-                        Spacer(Modifier.height(20.dp))
-                    }
-                    Text("添加视频", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(8.dp))
-                    Text("粘贴链接，或从浏览器分享至拾流", color = colors.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
-                    Spacer(Modifier.height(28.dp))
+        if (entries.isEmpty()) {
+            BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                val split = maxWidth >= 740.dp
+                val showArt = maxHeight >= 500.dp
+                val artHeight = (maxHeight - 388.dp).coerceIn(144.dp, 300.dp)
+                val form: @Composable () -> Unit = {
+                    Text("添加视频", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(6.dp))
+                    Hint("输入链接，或从其他应用分享至拾流。")
+                    Spacer(Modifier.height(22.dp))
                     LinkInput(text, onText, busy, inspect)
-                    if (!compact) Spacer(Modifier.height(42.dp))
+                    Spacer(Modifier.height(24.dp))
+                    HorizontalDivider()
+                    Row(Modifier.fillMaxWidth().clickable(onClick = browse).padding(vertical = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Icon(painterResource(R.drawable.ic_browser), null, tint = colors.primary,
+                            modifier = Modifier.background(colors.secondaryContainer, MaterialTheme.shapes.medium)
+                                .padding(12.dp))
+                        Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                            Text("从网页导入", style = MaterialTheme.typography.titleMedium)
+                            Hint("在浏览器中播放并检测视频")
+                        }
+                        Icon(Icons.AutoMirrored.Filled.ArrowForward, null, tint = colors.onSurfaceVariant)
+                    }
+                }
+                if (split) {
+                    Row(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(36.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        StreamArt(Modifier.weight(1.1f).heightIn(max = 520.dp).fillMaxHeight())
+                        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) { form() }
+                    }
+                } else {
+                    Column(Modifier.widthIn(max = 540.dp).fillMaxWidth().verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 12.dp)) {
+                        if (showArt) {
+                            StreamArt(Modifier.fillMaxWidth().height(artHeight))
+                            Spacer(Modifier.height(28.dp))
+                        }
+                        form()
+                    }
                 }
             }
         } else {
-            LazyColumn(Modifier.widthIn(max = 720.dp).fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
                 item { Box(Modifier.padding(16.dp)) { LinkInput(text, onText, busy, inspect) } }
                 item {
                     Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp, top = 10.dp),
@@ -364,41 +388,41 @@ private fun Home(
 
 @Composable
 private fun LinkInput(text: String, onText: (String) -> Unit, busy: Boolean, inspect: (String) -> Unit) {
-    val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
-    Surface(color = colors.surfaceContainerLowest, shape = RoundedCornerShape(20.dp), shadowElevation = 4.dp) {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Icon(painterResource(R.drawable.ic_link), null, tint = colors.onSurfaceVariant)
-            BasicTextField(text, onText, enabled = !busy, singleLine = true,
-                modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
-                textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
-                cursorBrush = SolidColor(colors.primary),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
-                keyboardActions = KeyboardActions(onGo = { inspect(text) }),
-                decorationBox = { input ->
-                    Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
-                        if (text.isEmpty()) Text("视频或网页链接", color = colors.onSurfaceVariant,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        input()
-                    }
-                })
-            if (busy) CircularProgressIndicator(Modifier.padding(12.dp).size(24.dp), strokeWidth = 2.dp)
-            else {
-                if (text.isNotBlank()) IconButton(onClick = { onText("") }) { Icon(Icons.Default.Clear, "清空") }
-                Button(
-                    onClick = {
-                        if (text.isBlank()) {
-                            val clip = context.getSystemService(ClipboardManager::class.java)?.primaryClip
-                            val value = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text
-                            if (value.isNullOrBlank()) context.message("剪贴板中没有链接")
-                            else onText(urlFrom(value.toString()) ?: value.toString())
-                        } else inspect(text)
-                    },
-                    modifier = Modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 20.dp)
-                ) { Text(if (text.isBlank()) "粘贴" else "解析", fontWeight = FontWeight.SemiBold) }
-            }
+    val colors = MaterialTheme.colorScheme
+    val empty = text.isBlank()
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        OutlinedTextField(
+            value = text, onValueChange = onText, enabled = !busy,
+            modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp),
+            label = { Text("视频或网页链接", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            leadingIcon = { Icon(painterResource(R.drawable.ic_link), null) },
+            trailingIcon = if (text.isNotEmpty() && !busy) {
+                { IconButton(onClick = { onText("") }) { Icon(Icons.Default.Clear, "清空链接") } }
+            } else null,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+            keyboardActions = KeyboardActions(onGo = { inspect(text) })
+        )
+        Button(
+            onClick = {
+                if (empty) {
+                    val clip = context.getSystemService(ClipboardManager::class.java)?.primaryClip
+                    val value = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text
+                    if (value.isNullOrBlank()) context.message("剪贴板中没有链接")
+                    else onText(urlFrom(value.toString()) ?: value.toString())
+                } else inspect(text)
+            },
+            enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)
+        ) {
+            if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = colors.primary, strokeWidth = 2.dp)
+            else if (empty) Icon(painterResource(R.drawable.ic_paste), null, Modifier.size(20.dp))
+            else Icon(Icons.Default.Search, null, Modifier.size(20.dp))
+            Spacer(Modifier.width(10.dp))
+            Text(when {
+                busy -> "正在解析链接…"
+                empty -> "粘贴链接"
+                else -> "解析链接"
+            }, style = MaterialTheme.typography.titleMedium)
         }
     }
 }

@@ -14,8 +14,7 @@ import android.util.Size
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -40,7 +39,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
-fun DownloadList(entries: List<Entry>, library: Library, play: (Entry) -> Unit, inspect: (String) -> Unit) {
+fun DownloadList(entries: List<Entry>, library: Library, play: (Entry) -> Unit,
+                 inspect: (String) -> Unit, addVideo: () -> Unit) {
     val context = LocalContext.current
     var filter by rememberSaveable { mutableIntStateOf(0) }
     var editing by remember { mutableStateOf<Entry?>(null) }
@@ -51,38 +51,44 @@ fun DownloadList(entries: List<Entry>, library: Library, play: (Entry) -> Unit, 
         3 -> it.complete && it.source.stream
         else -> true
     } }
-    LazyColumn(Modifier.widthIn(max = 720.dp).fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
-        item {
-            PageBar("下载") {
-                IconButton(onClick = {
-                    runCatching { context.startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)) }
-                        .onFailure { context.message("请在系统文件管理器中打开下载目录") }
-                }) { Icon(painterResource(R.drawable.ic_folder), "查看系统下载目录") }
+    val (tasks, saved) = shown.partition { !it.complete }
+    Column(Modifier.widthIn(max = 720.dp).fillMaxSize()) {
+        PageBar("下载") {
+            IconButton(onClick = {
+                runCatching { context.startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)) }
+                    .onFailure { context.message("请在系统文件管理器中打开下载目录") }
+            }) { Icon(painterResource(R.drawable.ic_folder), "查看系统下载目录") }
+        }
+        TabRow(selectedTabIndex = filter) {
+            listOf("全部", "任务", "文件", "离线").forEachIndexed { index, name ->
+                Tab(selected = index == filter, onClick = { filter = index }, text = { Text(name) },
+                    selectedContentColor = MaterialTheme.colorScheme.primary,
+                    unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        item {
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("全部", "任务", "文件", "离线").forEachIndexed { index, name ->
-                    FilterChip(selected = index == filter, onClick = { filter = index },
-                        label = { Text(name) },
-                        leadingIcon = if (index == filter) {
-                            { Icon(Icons.Default.Check, null, Modifier.size(FilterChipDefaults.IconSize)) }
-                        } else null)
+        key(filter) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+                if (shown.isEmpty()) item {
+                    EmptyDownloads(listOf("还没有下载", "没有未完成的任务", "暂无视频文件", "暂无离线视频")[filter],
+                        when (filter) {
+                            1 -> "正在下载、暂停和失败的任务会显示在这里。"
+                            2 -> "视频文件保存在系统下载目录的 StreamPick 文件夹。"
+                            3 -> "保存的 HLS 和 DASH 离线包可以在这里播放。"
+                            else -> "粘贴视频链接或从网页导入，下载后就能在这里播放。"
+                        }, addVideo)
+                }
+                listOf("未完成" to tasks, "已保存" to saved).forEach { (title, group) ->
+                    if (group.isNotEmpty()) {
+                        item(key = title) {
+                            Text("$title · ${group.size}", Modifier.padding(start = 16.dp, top = 24.dp, bottom = 8.dp),
+                                style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                        }
+                        items(group, key = { it.id }) { entry ->
+                            DownloadRow(entry, library, play, inspect, { editing = entry }, { exportId = entry.id })
+                        }
+                    }
                 }
             }
-        }
-        if (shown.isEmpty()) item {
-            EmptyDownloads(listOf("暂无下载", "没有未完成的任务", "暂无视频文件", "暂无离线视频")[filter],
-                when (filter) {
-                    1 -> "正在下载、暂停和失败的任务会显示在这里。"
-                    2 -> "普通视频文件会保存在系统下载目录的 StreamPick 文件夹。"
-                    3 -> "保存的 HLS 和 DASH 离线包可以在这里播放。"
-                    else -> "在首页粘贴链接，或在浏览页播放视频后点击检测。"
-                })
-        }
-        items(shown, key = { it.id }) { entry ->
-            DownloadRow(entry, library, play, inspect, { editing = entry }, { exportId = entry.id })
         }
     }
     editing?.let { WatermarkDialog(it, library) { editing = null } }
@@ -92,14 +98,24 @@ fun DownloadList(entries: List<Entry>, library: Library, play: (Entry) -> Unit, 
 }
 
 @Composable
-fun EmptyDownloads(title: String, detail: String) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 40.dp),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Icon(painterResource(R.drawable.ic_folder), null, Modifier.size(40.dp),
-            tint = MaterialTheme.colorScheme.primary)
-        Text(title, style = MaterialTheme.typography.titleMedium)
-        Text(detail, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun EmptyDownloads(title: String, detail: String, addVideo: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 56.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(painterResource(R.drawable.ic_download), null,
+            Modifier.background(colors.secondaryContainer, CircleShape).padding(20.dp).size(36.dp),
+            tint = colors.onSecondaryContainer)
+        Spacer(Modifier.height(20.dp))
+        Text(title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(8.dp))
+        Text(detail, modifier = Modifier.widthIn(max = 320.dp), style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.Center, color = colors.onSurfaceVariant)
+        Spacer(Modifier.height(24.dp))
+        FilledTonalButton(onClick = addVideo, modifier = Modifier.heightIn(min = 48.dp)) {
+            Icon(Icons.Default.Add, null, Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("添加视频")
+        }
     }
 }
 
@@ -111,9 +127,10 @@ fun StreamArt(modifier: Modifier) {
             assets.open("stream_art.png").use { BitmapFactory.decodeStream(it) }
         }
     }
-    Box(modifier.aspectRatio(16f / 9).clip(MaterialTheme.shapes.extraLarge)
+    Box(modifier.clip(RoundedCornerShape(28.dp, 28.dp, 72.dp, 28.dp))
         .background(MaterialTheme.colorScheme.surfaceContainer)) {
-        image?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+        image?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
+            alignment = Alignment.CenterEnd) }
     }
 }
 
@@ -173,11 +190,9 @@ private fun Thumbnail(entry: Entry) {
     Box(Modifier.size(88.dp, 56.dp).clip(MaterialTheme.shapes.small)
         .background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
         frame?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-        if (entry.complete) Icon(Icons.Default.PlayArrow, "播放",
+        Icon(Icons.Default.PlayArrow, "播放",
             Modifier.size(30.dp).background(Color.Black.copy(alpha = .55f), CircleShape).padding(3.dp),
             tint = Color.White)
-        else Text(entry.source.kind, style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSecondaryContainer)
     }
 }
 
@@ -186,24 +201,32 @@ fun VideoRow(entry: Entry, onClick: (() -> Unit)?, actions: (@Composable () -> U
     val info = listOfNotNull(entry.source.kind, entry.tracks.takeIf { it.isNotBlank() },
         bytes(entry.downloaded), if (entry.source.stream) "离线" else null).joinToString(" · ")
     val status = entry.state + if (entry.progress >= 0) " ${entry.progress}%" else ""
-    ListItem(
-        modifier = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier,
-        leadingContent = { Thumbnail(entry) },
-        headlineContent = { Text(entry.source.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-        supportingContent = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(if (entry.complete) info else "$status · ${bytes(entry.downloaded)}",
+    val colors = MaterialTheme.colorScheme
+    val interaction = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
+    Column(interaction.fillMaxWidth().padding(start = 16.dp, end = if (actions == null) 16.dp else 4.dp,
+        top = 12.dp, bottom = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (entry.complete) Thumbnail(entry)
+            Column(Modifier.weight(1f).padding(start = if (entry.complete) 14.dp else 0.dp, end = 4.dp)) {
+                Text(entry.source.title, style = MaterialTheme.typography.titleMedium,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (!entry.complete && entry.state != "删除中") {
-                    if (entry.progress >= 0) LinearProgressIndicator(
-                        progress = { (entry.progress / 100f).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
-                    else if (!entry.stopped) LinearProgressIndicator(Modifier.fillMaxWidth())
-                }
-                if (entry.error.isNotBlank()) Text(entry.error, color = MaterialTheme.colorScheme.error)
+                Spacer(Modifier.height(4.dp))
+                Text(if (entry.complete) info else "$status · ${entry.source.kind} · ${bytes(entry.downloaded)}",
+                    style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-        },
-        trailingContent = actions
-    )
+            actions?.invoke()
+        }
+        if (!entry.complete && entry.state != "删除中") {
+            val track = Modifier.fillMaxWidth().padding(top = 10.dp, end = if (actions == null) 0.dp else 12.dp)
+            if (entry.progress >= 0) LinearProgressIndicator(
+                progress = { (entry.progress / 100f).coerceIn(0f, 1f) }, modifier = track,
+                color = if (entry.stopped) colors.onSurfaceVariant else colors.primary)
+            else if (!entry.stopped) LinearProgressIndicator(track)
+        }
+        if (entry.error.isNotBlank()) Text(entry.error, Modifier.padding(top = 8.dp, end = 12.dp),
+            style = MaterialTheme.typography.bodyMedium, color = colors.error)
+    }
 }
 
 @Composable
@@ -222,7 +245,7 @@ private fun DownloadRow(entry: Entry, library: Library, play: (Entry) -> Unit,
     VideoRow(entry, action) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (!entry.complete && action != null) {
-                IconButton(onClick = action) {
+                FilledTonalIconButton(onClick = action) {
                     if (entry.stopped) Icon(if (entry.state == "失败") Icons.Default.Refresh else Icons.Default.PlayArrow,
                         if (entry.state == "失败") "重试" else "继续")
                     else Icon(painterResource(R.drawable.ic_pause), "暂停")

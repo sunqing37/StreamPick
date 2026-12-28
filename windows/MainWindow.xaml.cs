@@ -1,7 +1,9 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -46,12 +48,22 @@ public sealed partial class MainWindow : Window
     private bool closing, dialogOpen;
     private DownloadRow? activeRow;
 
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(nint window);
+
     public MainWindow()
     {
         InitializeComponent();
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "StreamPick.ico"));
-        tray = new TrayIcon(WinRT.Interop.WindowNative.GetWindowHandle(this));
-        AppWindow.Resize(new Windows.Graphics.SizeInt32(1040, 760));
+        var handle = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        tray = new TrayIcon(handle);
+        // AppWindow takes physical pixels, while the layout breakpoints use DIPs.
+        var bounds = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
+        double scale = GetDpiForWindow(handle) / 96.0;
+        int width = (int)Math.Min(1040 * scale, bounds.Width * 0.92);
+        int height = (int)Math.Min(720 * scale, bounds.Height * 0.92);
+        AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(
+            bounds.X + (bounds.Width - width) / 2, bounds.Y + (bounds.Height - height) / 2, width, height));
         if (File.Exists(FileName))
         {
             try
@@ -70,7 +82,16 @@ public sealed partial class MainWindow : Window
                 Warn("无法读取旧队列，已保留备份。");
             }
         }
-        Filter.SelectionChanged += (_, _) => Render();
+        Filter.SelectionChanged += (_, _) =>
+        {
+            if (Filter.SelectedIndex < 0) { Filter.SelectedIndex = CompactFilter.SelectedIndex; return; }
+            CompactFilter.SelectedIndex = Filter.SelectedIndex;
+            Render();
+        };
+        CompactFilter.SelectionChanged += (_, _) =>
+        {
+            if (CompactFilter.SelectedIndex >= 0) Filter.SelectedIndex = CompactFilter.SelectedIndex;
+        };
         hideExit.Tick += (_, _) =>
         {
             hideExit.Stop();
@@ -157,6 +178,15 @@ public sealed partial class MainWindow : Window
         if (e.Key == VirtualKey.Enter) SubmitText(Address.Text);
     }
 
+    private void FocusAddress(Microsoft.UI.Xaml.Input.KeyboardAccelerator sender,
+                              Microsoft.UI.Xaml.Input.KeyboardAcceleratorInvokedEventArgs args)
+    {
+        if (dialogOpen || LibraryView.Visibility != Visibility.Visible) return;
+        Address.Focus(FocusState.Keyboard);
+        Address.SelectAll();
+        args.Handled = true;
+    }
+
     private async void Paste(object sender, RoutedEventArgs e)
     {
         try
@@ -164,6 +194,10 @@ public sealed partial class MainWindow : Window
             var text = await Clipboard.GetContent().GetTextAsync();
             var link = LinkFrom(text);
             Address.Text = link.Length > 0 ? link : text.Trim();
+            Address.Focus(FocusState.Programmatic);
+            Address.SelectionStart = Address.Text.Length;
+            if (Address.Text.Length == 0) Warn("剪贴板中没有可读取的文本。");
+            else Notice.IsOpen = false;
         }
         catch { Warn("剪贴板中没有可读取的文本。"); }
     }
@@ -171,11 +205,17 @@ public sealed partial class MainWindow : Window
     private void DragOverPage(object sender, DragEventArgs e)
     {
         if (e.DataView.Contains(StandardDataFormats.WebLink) || e.DataView.Contains(StandardDataFormats.Text))
+        {
             e.AcceptedOperation = DataPackageOperation.Copy;
+            DropTarget.Visibility = Visibility.Visible;
+        }
     }
+
+    private void DragLeavePage(object sender, DragEventArgs e) => DropTarget.Visibility = Visibility.Collapsed;
 
     private async void DropLink(object sender, DragEventArgs e)
     {
+        DropTarget.Visibility = Visibility.Collapsed;
         try
         {
             SubmitText(e.DataView.Contains(StandardDataFormats.WebLink)
@@ -202,11 +242,20 @@ public sealed partial class MainWindow : Window
 
     private void ShowFolder()
     {
-        var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(library.Folder));
-        bool empty = library.Jobs.Count == 0;
-        FolderButton.HorizontalAlignment = empty ? HorizontalAlignment.Center : HorizontalAlignment.Left;
-        Location.Text = empty && name.Length > 0 ? $"保存到 {name}" : library.Folder;
+        Location.Text = library.Folder;
         ToolTipService.SetToolTip(FolderButton, $"更改保存目录\n{library.Folder}");
+    }
+
+    private void ShowAll(object sender, RoutedEventArgs e) => Filter.SelectedIndex = 0;
+
+    private void OpenDownloads(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Directory.CreateDirectory(library.Folder);
+            Reveal(library.Folder);
+        }
+        catch { Warn("无法打开保存目录，请在下方更改目录。"); }
     }
 
     private async void ShowExtension(object sender, RoutedEventArgs e)
@@ -242,9 +291,13 @@ public sealed partial class MainWindow : Window
         dialogOpen = true;
         try
         {
-            var stack = new StackPanel { Spacing = 14, MinWidth = 360 };
+            var stack = new StackPanel { Spacing = 14, MaxWidth = 460 };
             stack.Children.Add(new TextBlock { Text = job.Title, TextWrapping = TextWrapping.Wrap, MaxLines = 2 });
-            if (info.Duration > 0) stack.Children.Add(new TextBlock { Text = $"时长约 {info.Duration:0} 秒" });
+            if (info.Duration > 0 && info.Duration < TimeSpan.MaxValue.TotalSeconds)
+            {
+                var duration = TimeSpan.FromSeconds(info.Duration);
+                stack.Children.Add(new TextBlock { Text = $"时长  {DownloadRow.Clock(duration)}" });
+            }
             ComboBox Tracks(string label, List<Track> tracks) => new()
             {
                 Header = label, ItemsSource = tracks, DisplayMemberPath = "Label", SelectedIndex = 0,
@@ -252,7 +305,7 @@ public sealed partial class MainWindow : Window
             };
             var video = Tracks("清晰度与格式", info.Video);
             var audio = Tracks("音轨", info.Audio);
-            var hint = new TextBlock();
+            var hint = new TextBlock { TextWrapping = TextWrapping.Wrap };
             void RefreshAudio()
             {
                 bool silent = video.SelectedItem is Track { Silent: true };
@@ -350,30 +403,24 @@ public sealed partial class MainWindow : Window
 
     private void LayoutChanged(object sender, SizeChangedEventArgs e)
     {
-        bool compact = e.NewSize.Width < 640;
-        LibraryView.Padding = compact ? new(12) : new(32, 24, 32, 16);
-        ExtensionLabel.Visibility = ExternalLabel.Visibility =
+        bool compact = e.NewSize.Width < 760 || e.NewSize.Height < 360;
+        Sidebar.Visibility = LibraryTitle.Visibility = OpenLabel.Visibility =
             compact ? Visibility.Collapsed : Visibility.Visible;
-        SubmitLabel.Visibility = e.NewSize.Width < 380 ? Visibility.Collapsed : Visibility.Visible;
-        double artWidth = Math.Clamp(Math.Min(e.NewSize.Width - 48, (e.NewSize.Height - 300) * 16 / 9), 0, 360);
-        WelcomeArt.Visibility = artWidth < 180 ? Visibility.Collapsed : Visibility.Visible;
-        WelcomeArt.Width = artWidth;
-        WelcomeArt.Height = artWidth * 9 / 16;
-        Welcome.Visibility = library.Jobs.Count == 0 && e.NewSize.Height >= 320
-            ? Visibility.Visible : Visibility.Collapsed;
+        CompactFilter.Visibility = CompactActions.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
+        ContentArea.Padding = compact ? new(14, 14, 14, 8) : new(32, 28, 32, 16);
+        ExternalLabel.Visibility = e.NewSize.Width < 640 ? Visibility.Collapsed : Visibility.Visible;
+        SubmitLabel.Visibility = e.NewSize.Width < 420 ? Visibility.Collapsed : Visibility.Visible;
+        DropHint.Margin = compact ? new(16) : new(28);
+        DropHint.Visibility = e.NewSize.Height < 350 ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void Render()
     {
         bool empty = library.Jobs.Count == 0;
         ShowFolder();
-        LibraryTitle.Visibility = QueueHeader.Visibility = Items.Visibility =
-            empty ? Visibility.Collapsed : Visibility.Visible;
-        Welcome.Visibility = empty && (PageRoot.ActualHeight == 0 || PageRoot.ActualHeight >= 320)
-            ? Visibility.Visible : Visibility.Collapsed;
-        Grid.SetRowSpan(Composer, empty ? 3 : 1);
-        Composer.MaxWidth = empty ? 572 : double.PositiveInfinity;
-        Composer.Padding = empty ? new(0) : new(0, 20, 0, 0);
+        bool welcome = empty && Filter.SelectedIndex == 0;
+        LibraryTitle.Text = Filter.SelectedIndex switch { 1 => "未完成", 2 => "已完成", _ => "全部下载" };
+        Welcome.Visibility = welcome ? Visibility.Visible : Visibility.Collapsed;
         if (activeRow?.Job != running || activeRow?.Output != running?.Output)
             activeRow = running == null ? null : new(running, true);
         var rows = library.Jobs
@@ -386,10 +433,14 @@ public sealed partial class MainWindow : Window
             .Select(job => job == running ? activeRow! : new DownloadRow(job, false))
             .ToList();
         Items.ItemsSource = rows;
-        EmptyFilter.Visibility = !empty && rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        EmptyFilter.Text = Filter.SelectedIndex == 2 ? "还没有已完成的视频" : "没有未完成的任务";
-        Counts.Text = $"共 {library.Jobs.Count} 项  ·  已完成 {library.Jobs.Count(j => j.Output != null)}";
-        tray.Update(activeRow?.Detail ?? Counts.Text);
+        Items.Visibility = rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        EmptyFilter.Visibility = !welcome && rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        EmptyText.Text = Filter.SelectedIndex == 2 ? "还没有已完成的视频" : "没有未完成的任务";
+        int completed = library.Jobs.Count(j => j.Output != null);
+        TotalCount.Text = library.Jobs.Count.ToString();
+        FinishedCount.Text = completed.ToString();
+        PendingCount.Text = (library.Jobs.Count - completed).ToString();
+        tray.Update(activeRow?.Detail ?? $"共 {library.Jobs.Count} 项  ·  已完成 {completed}");
     }
 
     private async void ThumbnailChanged(FrameworkElement sender, DataContextChangedEventArgs args)

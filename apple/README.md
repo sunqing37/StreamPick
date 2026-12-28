@@ -24,11 +24,11 @@ iPhone、iPad 和 Mac 都能粘贴含链接的分享文案，也支持抖音短�
 
 ## 设置、检查更新和反馈
 
-在 Mac 应用菜单中或侧栏底部打开「设置」。在 iPhone、iPad 主界面右上角点击齿轮打开「设置」。设置页显示当前版本和构建号，本次版本为 `0.0.3`（构建 `6`）。
+在 Mac 应用菜单中或侧栏底部打开「设置」。在 iPhone、iPad 主界面右上角点击齿轮打开「设置」。设置页显示当前版本和构建号，本次版本为 `0.0.4`（构建 `7`）。
 
 「下载完成后自动转为 MP4」默认关闭，开关保存在本机。开启后，后续下载的普通视频通过校验时会保留原件并另存 MP4，已有 MP4 和 iOS 的 HLS 离线包会跳过转换。转换可取消，失败时仍可使用原件。导出「原格式」会直接复制原文件。
 
-在设置页点击「检查更新」后，应用查询 GitHub 最新稳定版，按数字逐段比较 `v0.0.3` 格式的标签和本机版本。后续发布时同步提高 `project.yml` 中的 `MARKETING_VERSION` 和 `CURRENT_PROJECT_VERSION`，仅改构建号不会提示更新。[GitHub 最新稳定版](https://github.com/sunqing37/StreamPick/releases/latest)
+在设置页点击「检查更新」后，应用查询 GitHub 最新稳定版，按数字逐段比较 `v0.0.4` 格式的标签和本机版本。后续发布时同步提高 `project.yml` 中的 `MARKETING_VERSION` 和 `CURRENT_PROJECT_VERSION`，仅改构建号不会提示更新。[GitHub 最新稳定版](https://github.com/sunqing37/StreamPick/releases/latest)
 
 - Apple 芯片 Mac 可点击「下载 Mac 更新包」。应用从对应标签下载 `StreamPick-mac-arm64.zip`，核对 GitHub 提供的 SHA-256 后，保存到「下载」并在访达中显示。请先结束下载任务并退出拾流，再解压，将 `StreamPickMac.app` 拖回原位置，确认替换并重新打开。校验仅验证下载内容，系统仍会检查签名和公证。开发包可能被 macOS 拦截。
 - iOS 正式分发时，在 `project.yml` 的 `targets.StreamPickMobile.info.properties` 中将 `UpdateURL` 设为真实的 App Store 或 TestFlight HTTPS 链接并重新构建。用户可跳转到对应渠道，能否更新以该渠道实际提供的版本为准。

@@ -9,8 +9,8 @@
 </head>
 <body>
   <header class="brand">
-    <img src="icons/48.png" width="34" height="34" alt="">
-    <div><h1>拾流</h1><p lang="en">StreamPick</p></div>
+    <img src="icons/48.png" width="28" height="28" alt="">
+    <h1>拾流</h1>
     <button id="settings-toggle" class="text-button settings-toggle" type="button"
       aria-expanded="false" aria-controls="settings">设置</button>
   </header>
@@ -34,9 +34,11 @@
     </section>
 
     <section class="page" aria-label="当前页面">
-      <p id="page-site" class="page-site">当前页面</p>
+      <div class="page-toolbar">
+        <p id="page-site" class="page-site">当前页面</p>
+        <button id="copy-page" class="text-button" type="button" disabled>复制页面链接</button>
+      </div>
       <h2 id="page-title" class="page-title">正在读取…</h2>
-      <button id="copy-page" class="text-button" type="button" disabled>复制页面链接</button>
     </section>
 
     <section class="media" aria-labelledby="media-heading">
@@ -48,7 +50,7 @@
         <button id="rescan" class="text-button" type="button" disabled>重新扫描</button>
       </div>
       <div id="candidates" class="candidates" role="radiogroup" aria-labelledby="media-heading" hidden></div>
-      <p id="empty" class="empty" aria-live="polite">正在检查当前页面…</p>
+      <p id="empty" class="empty" role="status">正在检查当前页面…</p>
       <button id="copy-media" class="text-button copy-media" type="button" hidden>复制所选视频链接</button>
     </section>
 
@@ -69,14 +71,14 @@
             <input id="resource-url" type="url" placeholder="https://cdn.example.com" autocomplete="off" required>
             <button id="resource-allow" class="text-button" type="submit">授权</button>
           </div>
-          <p id="resource-status"></p>
+          <p id="resource-status" role="status"></p>
         </form>
       </details>
     </section>
   </main>
 
   <footer>
-    <p id="feedback" class="feedback" role="status" hidden></p>
+    <p id="feedback" class="feedback" role="status"></p>
     <div class="actions">
       <button id="send-page" class="button" type="button" data-primary="true" disabled>发送当前页</button>
       <button id="send-media" class="button" type="button" data-primary="true" hidden>发送所选视频</button>

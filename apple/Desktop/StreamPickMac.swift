@@ -103,31 +103,73 @@ private struct QueueView: View {
         model.jobs.filter { current.includes($0) && (query.isEmpty || $0.title.localizedCaseInsensitiveContains(query)) }
     }
 
+    @FocusState private var linkFocused: Bool
+    @State private var dragging = false
+
     var body: some View {
-        Group {
-            if model.jobs.isEmpty {
-                VideoImport(text: $model.draft) { submit(model.draft) }
-                    .navigationTitle("拾流")
-            } else {
-                browser
+        NavigationSplitView {
+            List(selection: $section) {
+                Section("下载") {
+                    categoryRow(.all)
+                    categoryRow(.downloads)
+                    categoryRow(.failed)
+                }
+                Section("视频") { categoryRow(.library) }
             }
-        }
-        .toolbar {
-            ToolbarItem {
-                Button("连接 Chrome / Edge", systemImage: "puzzlepiece.extension") { model.install() }
-                    .help("连接 Chrome / Edge")
+            .listStyle(.sidebar)
+            .navigationSplitViewColumnWidth(min: 150, ideal: 184, max: 230)
+            .safeAreaInset(edge: .bottom) {
+                SettingsLink { Label("设置", systemImage: "gearshape") }
+                    .buttonStyle(.plain)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
             }
-            if model.jobs.isEmpty {
-                ToolbarItem {
-                    SettingsLink { Label("设置", systemImage: "gearshape") }
+        } detail: {
+            VStack(spacing: 0) {
+                if current == .library {
+                    library.overlay { if results.isEmpty { placeholder } }
+                } else if model.jobs.isEmpty && current == .all && query.isEmpty {
+                    VideoImport(text: $model.draft, submit: { submit(model.draft) }, focus: $linkFocused)
+                } else {
+                    LinkComposer(text: $model.draft, submit: { submit(model.draft) }, focus: $linkFocused)
+                        .padding(.horizontal, 16).padding(.vertical, 12)
+                    Divider()
+                    taskList
+                }
+                Divider()
+                statusBar
+            }
+            .navigationTitle(current.rawValue)
+            .searchable(text: $query, prompt: "搜索视频")
+            .toolbar {
+                ToolbarItemGroup {
+                    Button("添加链接", systemImage: "plus") {
+                        section = .all
+                        query = ""
+                        Task { @MainActor in
+                            await Task.yield()
+                            linkFocused = true
+                        }
+                    }
+                    .keyboardShortcut("l", modifiers: .command)
+                    .help("添加链接 (⌘L)")
+                    Button("连接 Chrome / Edge", systemImage: "puzzlepiece.extension") { model.install() }
+                        .help("连接 Chrome / Edge")
                 }
             }
         }
         .frame(minWidth: 740, minHeight: 430)
+        .overlay {
+            if dragging {
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(Color.accentColor, lineWidth: 3)
+                    .padding(6).allowsHitTesting(false)
+            }
+        }
         .dropDestination(for: DroppedLink.self) { items, _ in
             for item in items.prefix(20) { submit(item.text) }
             return !items.isEmpty
-        }
+        } isTargeted: { dragging = $0 }
         .sheet(item: $selection) { item in
             if let info = item.info {
                 TrackPicker(info: info) {
@@ -141,68 +183,83 @@ private struct QueueView: View {
         } message: { Text(model.notice ?? "") }
     }
 
-    private var browser: some View {
-        NavigationSplitView {
-            List(CollectionID.allCases, id: \.self, selection: $section) { category in
-                Label(category.rawValue, systemImage: category.icon)
-                    .badge(model.jobs.filter(category.includes).count)
-                    .tag(category)
-            }
-            .navigationSplitViewColumnWidth(min: 145, ideal: 180, max: 230)
-            .safeAreaInset(edge: .bottom) {
-                SettingsLink { Label("设置", systemImage: "gearshape") }
-                    .buttonStyle(.plain)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding()
-            }
-        } detail: {
-            VStack(spacing: 0) {
-                if current == .library {
-                    library
-                } else {
-                    LinkComposer(text: $model.draft) { submit(model.draft) }
-                        .padding(.horizontal, 20).padding(.vertical, 16)
-                    taskList
+    private func categoryRow(_ category: CollectionID) -> some View {
+        Label(category.rawValue, systemImage: category.icon)
+            .badge(model.jobs.filter(category.includes).count)
+            .tag(category)
+    }
+
+    private var statusBar: some View {
+        HStack {
+            Text("\(results.count) 项").monospacedDigit()
+            Spacer()
+            Text("移除记录会保留原件。")
+            Button("打开下载文件夹", systemImage: "folder") {
+                if let folder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first {
+                    NSWorkspace.shared.open(folder)
                 }
-                Divider()
-                HStack {
-                    Text("\(results.count) 项")
-                    Spacer()
-                    Text("保存在「下载」文件夹，移除记录将保留原件。")
-                }.font(.caption).foregroundStyle(.secondary)
-                    .padding(.horizontal, 16).padding(.vertical, 8)
-            }
-            .overlay {
-                if results.isEmpty && current == .library { placeholder }
-            }
-            .navigationTitle(current.rawValue)
-            .searchable(text: $query, prompt: "搜索视频")
+            }.buttonStyle(.link)
         }
+        .font(.callout).foregroundStyle(.secondary)
+        .padding(.horizontal, 16).padding(.vertical, 8)
     }
 
     private var taskList: some View {
-        List(results) { job in
-            HStack(spacing: 12) {
-                if job.phase == .done {
-                    Button { startPlayback(job) } label: {
-                        VideoCover(id: job.id, url: playbackURL(job), compact: true)
-                            .frame(width: 98)
-                    }.buttonStyle(.plain)
-                } else {
-                    statusIcon(job)
+        let jobs = results
+        return List {
+            if current == .all {
+                ForEach([CollectionID.failed, .downloads, .library], id: \.self) { group in
+                    let rows = jobs.filter(group.includes)
+                    if !rows.isEmpty {
+                        Section(group == .library ? "已保存" : group.rawValue) {
+                            ForEach(rows) { taskRow($0) }
+                        }
+                    }
                 }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(job.title).font(.headline).lineLimit(1).help(job.title)
-                    Text(job.phase.rawValue + (job.detail.isEmpty ? "" : " · " + job.detail))
-                        .font(.callout).foregroundStyle(.secondary).lineLimit(2)
-                }
-                Spacer()
-                actions(job)
-            }.padding(.vertical, 7)
+            } else {
+                ForEach(jobs) { taskRow($0) }
+            }
         }
         .listStyle(.inset)
-        .overlay {
-            if results.isEmpty { placeholder }
+        .overlay { if jobs.isEmpty { placeholder } }
+    }
+
+    private func taskRow(_ job: MacJob) -> some View {
+        HStack(spacing: 12) {
+            if job.phase == .done {
+                Button { startPlayback(job) } label: {
+                    VideoCover(id: job.id, url: playbackURL(job), compact: true).frame(width: 94)
+                }.buttonStyle(.plain).help("播放 " + job.title)
+            } else {
+                statusIcon(job)
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                Text(job.title).font(.headline).lineLimit(1).help(job.title)
+                if !job.detail.isEmpty && job.detail != job.plan?.selector {
+                    Text(job.detail).font(.callout).foregroundStyle(.secondary)
+                        .lineLimit(2).help(job.detail).monospacedDigit()
+                }
+                if job.phase == .transferring || job.phase == .paused,
+                   job.detail.hasSuffix("%"), let percent = Double(job.detail.dropLast()), percent.isFinite {
+                    ProgressView(value: min(100, max(0, percent)), total: 100)
+                        .controlSize(.small).accessibilityLabel(job.phase.rawValue)
+                } else if job.phase != .done && job.phase != .ready && job.phase != .failed {
+                    Text(job.phase.rawValue).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+            actions(job)
+        }
+        .padding(.vertical, 7)
+        .contextMenu {
+            if job.phase == .done {
+                Button("播放", systemImage: "play.fill") { startPlayback(job) }
+                exportActions(job)
+                Divider()
+                fileActions(job)
+            } else {
+                actions(job)
+            }
         }
     }
 
@@ -257,7 +314,9 @@ private struct QueueView: View {
             ContentUnavailableView("暂无视频", systemImage: "film",
                                    description: Text("下载完成后，可以在这里播放和导出。"))
         } else {
-            ContentUnavailableView("暂无任务", systemImage: current.icon)
+            ContentUnavailableView(current == .failed ? "没有需要处理的任务" : "没有正在下载的视频",
+                                   systemImage: current == .failed ? "checkmark.circle" : current.icon,
+                                   description: Text(current == .failed ? "待选轨道和下载失败的任务会显示在这里。" : "粘贴链接，或将链接拖入窗口。"))
         }
     }
 
@@ -287,23 +346,28 @@ private struct QueueView: View {
         }
     }
 
+    @ViewBuilder
+    private func fileActions(_ job: MacJob) -> some View {
+        if let url = job.output {
+            Button("在访达中显示", systemImage: "folder") {
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+            }
+            Button("用默认应用打开", systemImage: "arrow.up.forward.app") {
+                if !NSWorkspace.shared.open(url) { model.notice = "无法打开原件，请检查文件位置和默认应用。" }
+            }
+            Divider()
+        }
+        Button("移除记录", role: .destructive) { model.remove(job.id) }
+            .disabled(model.exporting[job.id] != nil || playing?.id == job.id)
+    }
+
     private func moreActions(_ job: MacJob) -> some View {
         Menu {
-            if let url = job.output {
-                if current == .library {
-                    exportActions(job)
-                    Divider()
-                }
-                Button("在访达中显示", systemImage: "folder") {
-                    NSWorkspace.shared.activateFileViewerSelecting([url])
-                }
-                Button("用默认应用打开", systemImage: "arrow.up.forward.app") {
-                    if !NSWorkspace.shared.open(url) { model.notice = "无法打开原件，请检查文件位置和默认应用。" }
-                }
+            if current == .library {
+                exportActions(job)
                 Divider()
             }
-            Button("移除记录", role: .destructive) { model.remove(job.id) }
-                .disabled(model.exporting[job.id] != nil || playing?.id == job.id)
+            fileActions(job)
         } label: {
             Label("更多操作", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
         }
@@ -318,7 +382,7 @@ private struct QueueView: View {
         case .done:
             if job.output != nil {
                 Button("播放", systemImage: "play.fill") { startPlayback(job) }
-                    .buttonStyle(.borderedProminent)
+                    .labelStyle(.iconOnly).help("播放")
                 if model.exporting[job.id] != nil {
                     ProgressView().controlSize(.small)
                 }
@@ -350,8 +414,13 @@ private struct TrackPicker: View {
     var body: some View {
         let video = info.videos[selectedVideo]
         VStack(alignment: .leading, spacing: 16) {
-            Text(info.title).font(.title3.bold()).lineLimit(2)
-            if let seconds = info.duration { Text("时长约 \(Int(seconds)) 秒").foregroundStyle(.secondary) }
+            Label("选择轨道", systemImage: "slider.horizontal.3").font(.title2.bold())
+            Text(info.title).font(.headline).lineLimit(2).help(info.title)
+            if let seconds = info.duration, seconds.isFinite, seconds > 0 {
+                Label(Duration.seconds(seconds).formatted(.time(pattern: seconds >= 3600 ? .hourMinuteSecond : .minuteSecond)), systemImage: "clock")
+                    .foregroundStyle(.secondary).monospacedDigit()
+            }
+            Divider()
             Picker("画面", selection: $selectedVideo) {
                 ForEach(info.videos.indices, id: \.self) { i in Text(info.videos[i].label).tag(i) }
             }
@@ -365,7 +434,7 @@ private struct TrackPicker: View {
                 Text("该来源只提供无声画面。").foregroundStyle(.orange)
             }
             HStack {
-                Button("返回") { dismiss() }
+                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
                 Button("保存到下载文件夹") {
                     let audio = video.hasAudio || info.audios.isEmpty ? nil : info.audios[selectedAudio]

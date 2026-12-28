@@ -1,112 +1,139 @@
 import SwiftUI
 
+#if os(iOS)
 struct VideoImport: View {
     @Binding var text: String
     let submit: () -> Void
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.verticalSizeClass) private var heightClass
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        GeometryReader { space in
-            ScrollView {
-                VStack(spacing: 0) {
-                    Color.clear
-                        .aspectRatio(16.0 / 9.0, contentMode: .fit)
-                        .overlay {
-                            Image("stream_art").resizable().scaledToFill()
-                        }
-                        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-                        .shadow(color: .black.opacity(0.12), radius: 14, y: 7)
-                        #if os(iOS)
-                        .frame(maxWidth: 320)
-                        #else
-                        .frame(maxWidth: 350)
-                        #endif
-                        .accessibilityHidden(true)
-                    Text("添加视频")
-                        .font(.largeTitle.bold())
-                        .padding(.top, 24)
-                    Group {
-                        #if os(iOS)
-                        Text("粘贴视频链接或分享文案，保存后离线观看。")
-                        #else
-                        Text("粘贴链接或将它拖入窗口，保存后离线观看。")
-                        #endif
-                    }
-                    .font(.body)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(.top, 8)
+        ScrollView {
+            let wide = (sizeClass == .regular || heightClass == .compact) && !typeSize.isAccessibilitySize
+            let layout = wide ? AnyLayout(HStackLayout(spacing: 32)) : AnyLayout(VStackLayout(spacing: 24))
+            layout {
+                Image("stream_art")
+                    .resizable().scaledToFit()
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("添加视频").font(.title2.bold())
                     LinkComposer(text: $text, submit: submit)
-                        .padding(.top, 28)
+                    Label("也可以在其他 App 中轻点“分享”，选择“发送到拾流”。",
+                          systemImage: "square.and.arrow.up")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .frame(maxWidth: 500)
-                .padding(.horizontal, 24).padding(.vertical, 28)
-                .frame(maxWidth: .infinity, minHeight: space.size.height)
             }
-            .scrollBounceBehavior(.basedOnSize)
-            #if os(iOS)
-            .scrollDismissesKeyboard(.interactively)
-            #endif
+            .frame(maxWidth: wide ? 900 : 440)
+            .padding(20)
+            .frame(maxWidth: .infinity)
         }
+        .background(Color(uiColor: .systemGroupedBackground))
+        .scrollDismissesKeyboard(.interactively)
     }
 }
+#else
+struct VideoImport: View {
+    @Binding var text: String
+    let submit: () -> Void
+    let focus: FocusState<Bool>.Binding
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "square.and.arrow.down")
+                .font(.system(size: 44, weight: .light))
+                .foregroundStyle(.tint)
+                .accessibilityHidden(true)
+            Text("添加视频").font(.title.bold())
+            Text("在下方粘贴链接或分享文案，也可以直接拖入链接。")
+                .foregroundStyle(.secondary)
+            LinkComposer(text: $text, submit: submit, focus: focus)
+                .controlSize(.large).padding(.top, 12)
+        }
+        .frame(maxWidth: 460)
+        .padding(28)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+#endif
 
 struct LinkComposer: View {
     @Binding var text: String
     let submit: () -> Void
+    #if os(iOS)
     @FocusState private var focused: Bool
+    #else
+    let focus: FocusState<Bool>.Binding
+    #endif
     @State private var emptyClipboard = false
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "link")
-                .foregroundStyle(focused ? Color.accentColor : .secondary)
-            TextField("视频链接或分享文案", text: $text)
-                .textFieldStyle(.plain)
-                .focused($focused)
-                #if os(iOS)
-                .textContentType(.URL).keyboardType(.URL)
-                .textInputAutocapitalization(.never).autocorrectionDisabled()
-                .submitLabel(.go)
-                #endif
-                .onSubmit { send() }
-            if !text.isEmpty {
-                Button("清除", systemImage: "xmark.circle.fill") { text = ""; focused = true }
-                    .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary)
+        #if os(iOS)
+        VStack(spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Image(systemName: "link")
+                    .foregroundStyle(focused ? Color.accentColor : .secondary)
+                    .accessibilityHidden(true)
+                TextField("视频链接或分享文案", text: $text)
+                    .focused($focused)
+                    .textContentType(.URL).keyboardType(.URL)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .submitLabel(.go)
+                    .onSubmit { send() }
+                    .padding(.vertical, 14)
+                if !text.isEmpty {
+                    Button { text = ""; focused = true } label: {
+                        Label("清除", systemImage: "xmark.circle.fill").labelStyle(.iconOnly)
+                            .foregroundStyle(.secondary)
+                            .frame(minWidth: 44, minHeight: 44)
+                    }.buttonStyle(.plain)
+                }
             }
+            .padding(.leading, 14).padding(.trailing, text.isEmpty ? 14 : 2)
+            .background(Color(uiColor: .secondarySystemGroupedBackground),
+                        in: RoundedRectangle(cornerRadius: 12))
             Button(action: text.isEmpty ? paste : send) {
-                Text(text.isEmpty ? "粘贴" : "解析")
-                    .fontWeight(.semibold)
-                    .fixedSize()
-                    .padding(.horizontal, 3)
+                Label(text.isEmpty ? "粘贴链接" : "解析视频",
+                      systemImage: text.isEmpty ? "doc.on.clipboard" : "arrow.right.circle")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 24)
             }
             .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.capsule)
             .controlSize(.large)
         }
-        .padding(.leading, 16).padding(.trailing, 7).padding(.vertical, 7)
-        .background {
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                #if os(iOS)
-                .fill(Color(uiColor: .systemBackground))
-                #else
-                .fill(Color(nsColor: .textBackgroundColor))
-                #endif
-                .shadow(color: .black.opacity(0.08), radius: 14, y: 5)
-        }
-        .overlay {
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(focused ? Color.accentColor : .secondary.opacity(0.2),
-                              lineWidth: focused ? 1.5 : 1)
-                .allowsHitTesting(false)
-        }
-        .alert("剪贴板中没有可用的链接或文字", isPresented: $emptyClipboard) {
+        .alert("剪贴板中没有链接或文字", isPresented: $emptyClipboard) {
             Button("知道了") { focused = true }
         }
+        #else
+        HStack(spacing: 8) {
+            TextField("视频链接或分享文案", text: $text)
+                .textFieldStyle(.roundedBorder)
+                .focused(focus)
+                .onSubmit { send() }
+            if !text.isEmpty {
+                Button("清除", systemImage: "xmark.circle.fill") { text = ""; focus.wrappedValue = true }
+                    .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary)
+                    .help("清除输入")
+            }
+            Button(text.isEmpty ? "粘贴链接" : "解析视频", action: text.isEmpty ? paste : send)
+                .buttonStyle(.borderedProminent).fixedSize()
+        }
+        .alert("剪贴板中没有链接或文字", isPresented: $emptyClipboard) {
+            Button("知道了") { focus.wrappedValue = true }
+        }
+        #endif
     }
 
     private func send() {
         guard !text.isEmpty else { return }
+        #if os(iOS)
         focused = false
+        #else
+        focus.wrappedValue = false
+        #endif
         submit()
     }
 
